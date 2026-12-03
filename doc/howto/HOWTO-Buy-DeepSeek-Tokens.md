@@ -53,3 +53,28 @@
 
 - **Скидки в непиковые часы:** В период с **16:30 до 00:30 по МСК** (off-peak hours) стоимость запросов к API DeepSeek снижается вдвое от базового тарифа. [[1](https://api-docs.deepseek.com/quick_start/pricing/)]
 - **Лимиты безопасности:** В разделе **Billing** или **Limits** сразу установи лимит ежемесячных трат (Usage limit), чтобы при баге в коде или бесконечном цикле запросов не списать весь баланс за пару минут.
+
+Проверка 1. Тестовый запрос к модели (deepseek-chat)
+
+Этот запрос отправит приветствие модели и спишет доли цента с баланса. Экспортируйте переменную окружения DEEPSEEK_API_KEY в терминале
+
+bash
+```
+curl https://api.deepseek.com/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer ${DEEPSEEK_API_KEY}" \
+  -d '{
+        "model": "deepseek-flash",
+        "messages": [
+          {"role": "system", "content": "You are a helpful assistant."},
+          {"role": "user", "content": "Hello!"}
+        ],
+        "thinking": {"type": "enabled"},
+        "reasoning_effort": "high",
+        "stream": false
+      }'
+```
+Используйте код с осторожностью.
+• Успешный результат: Вернется JSON-объект, в котором внутри блока "choices" → "message" → "content" будет ответ модели (например, "Работает.").
+• Если пришла ошибка 402 Insufficient Balance: Платеж еще не зачислился на баланс (обычно занимает от 1 до 5 минут после оплаты).
+• Если пришла ошибка 401 Authentication Fails: Ключ скопирован с опечаткой или недействителен.
