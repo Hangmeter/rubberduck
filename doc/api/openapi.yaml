@@ -4,8 +4,10 @@ info:
   description: REST API спецификация для хобби-проекта Aikiduck
   version: 1.0.0
 servers:
+  - url: https://aikiduck.ru
+    description: Публичный API через Caddy
   - url: http://localhost:8080
-    description: Локальный сервер разработки
+    description: Локальный Fastify при запуске без Docker Compose
 paths:
   /api/health:
     get:

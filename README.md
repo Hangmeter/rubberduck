@@ -1,5 +1,7 @@
 # RubberDuck
 
+Инструкция по [развёртыванию Aikiduck через HTTPS](doc/howto/HOWTO-Configure-HTTPS.md).
+
 ## Проверка бэкенда
 
 Из папки `backend/` установите зависимости через `npm ci`, затем выполните:
