@@ -132,7 +132,7 @@ sudo apt-get install -y git
 bash
 
 ```
-ssh-keygen -t ed25519 -C "aikiduck-server-deploy" -f ~/.ssh/id_ed25519_git -N ""
+ssh-keygen -t ed25519 -C "aikiduck-vps" -f ~/.ssh/id_ed25519_github_rubberduck -N ""
 ```
 
 Используйте код с осторожностью.
@@ -160,7 +160,7 @@ chmod 600 ~/.ssh/config
 bash
 
 ```
-cat ~/.ssh/id_ed25519_git.pub
+cat ~/.ssh/id_ed25519_github_rubberduck.pub
 ```
 
 Используйте код с осторожностью.

@@ -26,7 +26,7 @@ services:
     # На этапе скелета запускаем контейнер в режиме ожидания кода
     command: sh -c "cd /app && npm install --quiet && node server.js"
     ports:
-      - "8100:8100" # Открываем веб-порт наружу
+      - "127.0.0.1:8100:8100" # Открываем веб-порт наружу
     volumes:
       - ./backend:/app
     environment:
