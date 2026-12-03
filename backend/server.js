@@ -1,6 +1,17 @@
 // Сохраняем преобразование id в число, но не превращаем одиночную строку в массив.
-const fastify = require('fastify')({ logger: true, ajv: { customOptions: { coerceTypes: true } } });
+const fastify = require('fastify')({
+  logger: {
+    serializers: {
+      // Не записываем одноразовый код Google из параметров callback в лог.
+      req(request) {
+        return { method: request.method, url: request.url?.split('?')[0], remoteAddress: request.ip };
+      },
+    },
+  },
+  ajv: { customOptions: { coerceTypes: true } },
+});
 const path = require('path');
+const { createHash, createHmac, randomBytes, timingSafeEqual } = require('node:crypto');
 const { Pool } = require('pg');
 
 // Один пул переиспользуется всеми запросами и закрывается вместе с сервером.
@@ -16,18 +27,180 @@ fastify.get('/api/health', async () => {
   return { status: 'OK', message: 'Aikiduck backend is running' };
 });
 
+const { GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_CALLBACK_URL, SESSION_SECRET } = process.env;
+const callbackPath = '/api/auth/google/callback';
+const callback = URL.canParse(GOOGLE_CALLBACK_URL) ? new URL(GOOGLE_CALLBACK_URL) : null;
+const authConfigured = Boolean(GOOGLE_CLIENT_ID && GOOGLE_CLIENT_SECRET && SESSION_SECRET &&
+  Buffer.byteLength(SESSION_SECRET) >= 32 && callback?.protocol === 'https:' &&
+  callback.pathname === callbackPath && !callback.search && !callback.hash &&
+  !callback.username && !callback.password);
+const flowCookie = '__Host-aikiduck-oauth';
+const sessionCookie = '__Host-aikiduck-session';
+const flowSeconds = 600;
+const sessionSeconds = 7 * 24 * 60 * 60;
+
+function readCookie(request, name) {
+  const prefix = `${name}=`;
+  return request.headers.cookie?.split(';').map(cookie => cookie.trim())
+    .find(cookie => cookie.startsWith(prefix))?.slice(prefix.length);
+}
+
+function setCookie(name, value, maxAge) {
+  return `${name}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
+}
+
+function digest(purpose, value) {
+  return createHmac('sha256', SESSION_SECRET).update(`${purpose}:`).update(value).digest('base64url');
+}
+
+function readOAuthFlow(request) {
+  const value = readCookie(request, flowCookie);
+  if (!value || !/^[A-Za-z0-9_-]{1,1024}\.[A-Za-z0-9_-]{43}$/.test(value)) return null;
+  const [encoded, signature] = value.split('.');
+  if (!timingSafeEqual(Buffer.from(signature), Buffer.from(digest('oauth', encoded)))) return null;
+  const flow = JSON.parse(Buffer.from(encoded, 'base64url').toString());
+  return flow.expiresAt > Date.now() ? flow : null;
+}
+
+function sessionHash(request) {
+  const token = readCookie(request, sessionCookie);
+  return authConfigured && token && /^[A-Za-z0-9_-]{43}$/.test(token) ? digest('session', token) : null;
+}
+
+function checkOrigin(request, reply) {
+  if (request.method === 'POST' && request.headers.origin && request.headers.origin !== callback?.origin) {
+    return reply.code(403).send({ message: 'Запрос с другого сайта не поддерживается.' });
+  }
+}
+
+fastify.decorateRequest('user', null);
+async function requireUser(request, reply) {
+  reply.header('Cache-Control', 'no-store');
+  if (checkOrigin(request, reply)) return reply;
+  const tokenHash = sessionHash(request);
+  if (tokenHash) {
+    const { rows } = await pool.query(`
+      SELECT u.id, u.email, u.name, u.avatar_url
+      FROM auth_sessions AS s JOIN users AS u ON u.id = s.user_id
+      WHERE s.token_hash = $1 AND s.expires_at > CURRENT_TIMESTAMP
+    `, [tokenHash]);
+    request.user = rows[0] || null;
+  }
+  if (!request.user) return reply.code(401).send({ message: 'Войдите через Google, чтобы продолжить.' });
+}
+
+fastify.get('/api/auth/google', async (request, reply) => {
+  reply.header('Cache-Control', 'no-store');
+  if (!authConfigured) {
+    return reply.code(503).send({ message: 'Вход через Google пока недоступен.' });
+  }
+  // Подписанный короткоживущий state привязывает callback к браузеру. PKCE защищает код обмена.
+  const state = randomBytes(32).toString('base64url');
+  const verifier = randomBytes(32).toString('base64url');
+  const encoded = Buffer.from(JSON.stringify({ state, verifier, expiresAt: Date.now() + flowSeconds * 1000 }))
+    .toString('base64url');
+  const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  url.search = new URLSearchParams({
+    client_id: GOOGLE_CLIENT_ID, redirect_uri: callback.href, response_type: 'code',
+    scope: 'openid email profile', state, code_challenge_method: 'S256',
+    code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+  });
+  return reply.header('Set-Cookie', setCookie(flowCookie, `${encoded}.${digest('oauth', encoded)}`, flowSeconds))
+    .redirect(url.href);
+});
+
+async function googleProfile(code, verifier) {
+  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    body: new URLSearchParams({
+      code, code_verifier: verifier, client_id: GOOGLE_CLIENT_ID, client_secret: GOOGLE_CLIENT_SECRET,
+      redirect_uri: callback.href, grant_type: 'authorization_code',
+    }),
+    redirect: 'error',
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!tokenResponse.ok) throw new Error('Google отклонил обмен кода');
+  const { access_token: accessToken } = await tokenResponse.json();
+  if (typeof accessToken !== 'string' || !accessToken) throw new Error('Google не вернул токен доступа');
+
+  const profileResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    redirect: 'error',
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!profileResponse.ok) throw new Error('Google не вернул профиль');
+  const profile = await profileResponse.json();
+  if (typeof profile.sub !== 'string' || !profile.sub || typeof profile.email !== 'string' ||
+      !profile.email || profile.email_verified !== true) {
+    throw new Error('В профиле Google отсутствует идентификатор или подтверждённый email');
+  }
+  return profile;
+}
+
+fastify.get(callbackPath, async (request, reply) => {
+  reply.header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
+  if (!authConfigured) {
+    return reply.code(503).send({ message: 'Вход через Google пока недоступен.' });
+  }
+  const clearFlow = setCookie(flowCookie, '', 0);
+  const flow = readOAuthFlow(request);
+  const { state, code, error } = request.query;
+  if (!flow || flow.state !== state || error || typeof code !== 'string' || !code) {
+    return reply.header('Set-Cookie', clearFlow).redirect('/?auth=failed', 303);
+  }
+
+  let profile;
+  try {
+    profile = await googleProfile(code, flow.verifier);
+  } catch {
+    request.log.warn('Вход через Google не завершён');
+    return reply.header('Set-Cookie', clearFlow).redirect('/?auth=failed', 303);
+  }
+
+  const sessionToken = randomBytes(32).toString('base64url');
+  // Сопоставляем аккаунты по sub. Создание профиля и сессии происходит атомарно.
+  await pool.query(`
+    WITH account AS (
+      INSERT INTO users (google_id, email, name, avatar_url)
+      VALUES ($1, $2, $3, $4)
+      ON CONFLICT (google_id) DO UPDATE
+      SET email = EXCLUDED.email, name = EXCLUDED.name, avatar_url = EXCLUDED.avatar_url
+      RETURNING id
+    ), expired AS (
+      DELETE FROM auth_sessions WHERE expires_at <= CURRENT_TIMESTAMP
+    )
+    INSERT INTO auth_sessions (user_id, token_hash, expires_at)
+    SELECT id, $5, CURRENT_TIMESTAMP + make_interval(secs => $6::integer) FROM account
+  `, [profile.sub, profile.email, typeof profile.name === 'string' ? profile.name : null,
+    typeof profile.picture === 'string' ? profile.picture : null, digest('session', sessionToken), sessionSeconds]);
+  return reply.header('Set-Cookie', [clearFlow, setCookie(sessionCookie, sessionToken, sessionSeconds)])
+    .redirect('/', 303);
+});
+
+fastify.get('/api/auth/me', { preHandler: requireUser }, async request => request.user);
+
+fastify.post('/api/auth/logout', async (request, reply) => {
+  reply.header('Cache-Control', 'no-store');
+  if (checkOrigin(request, reply)) return reply;
+  const tokenHash = sessionHash(request);
+  // Удаляем серверную сессию, чтобы повторно использовать её cookie было невозможно.
+  if (tokenHash) await pool.query('DELETE FROM auth_sessions WHERE token_hash = $1', [tokenHash]);
+  return reply.header('Set-Cookie', setCookie(sessionCookie, '', 0)).code(204).send();
+});
+
 const emotions = [
   'ANXIETY', 'GUILT', 'SHAME', 'FATIGUE', 'CHAOS',
   'AVERSION', 'APATHY', 'IRRITATION', 'FROZEN', 'PERFECTIONISM',
 ];
 
-fastify.post('/api/sessions', async (request, reply) => {
-  const { rows } = await pool.query('INSERT INTO sessions DEFAULT VALUES RETURNING id');
+fastify.post('/api/sessions', { preHandler: requireUser }, async (request, reply) => {
+  const { rows } = await pool.query('INSERT INTO sessions (user_id) VALUES ($1) RETURNING id', [request.user.id]);
   return reply.code(201).send(rows[0]);
 });
 
 // JSON Schema проверяет выбор до обращения к БД; pg передаёт массив параметром.
 fastify.post('/api/sessions/:id/state', {
+  preHandler: requireUser,
   schema: {
     params: {
       type: 'object',
@@ -49,25 +222,18 @@ fastify.post('/api/sessions/:id/state', {
 }, async (request, reply) => {
   const { id } = request.params;
   const { emotions: selected, user_text } = request.body;
-  try {
-    // Повторный запрос безопасно заменяет состояние, например при повторе после сетевой ошибки.
-    // text[] в RETURNING позволяет pg вернуть JSON-массив для пользовательского ENUM.
-    const { rows } = await pool.query(`
+  // Проверяем владельца в том же запросе, который сохраняет состояния.
+  // text[] в RETURNING позволяет pg вернуть JSON-массив для пользовательского ENUM.
+  const { rows } = await pool.query(`
       INSERT INTO session_states (session_id, emotion, user_text)
-      VALUES ($1, $2::emotion_type[], $3)
+      SELECT id, $2::emotion_type[], $3 FROM sessions WHERE id = $1 AND user_id = $4
       ON CONFLICT (session_id) DO UPDATE
       SET emotion = EXCLUDED.emotion, user_text = EXCLUDED.user_text,
           updated_at = CURRENT_TIMESTAMP
       RETURNING session_id, emotion::text[] AS emotions, user_text
-    `, [id, selected, user_text]);
-    return rows[0];
-  } catch (err) {
-    // FK проверяет существование сессии атомарно с записью состояния.
-    if (err.code === '23503') {
-      return reply.code(404).send({ message: 'Сессия не найдена' });
-    }
-    throw err;
-  }
+    `, [id, selected, user_text, request.user.id]);
+  if (!rows.length) return reply.code(404).send({ message: 'Сессия не найдена' });
+  return rows[0];
 });
 
 // Не возвращаем клиенту SQL и детали подключения при ошибках базы данных.
