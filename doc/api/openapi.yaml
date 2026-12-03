@@ -26,9 +26,89 @@ paths:
                   message:
                     type: string
                     example: "Aikiduck backend is running"
+  /api/auth/google:
+    get:
+      summary: Начать вход через Google
+      responses:
+        '302':
+          description: Переход к Google с PKCE. Временная cookie связывает запрос с браузером.
+          headers:
+            Location:
+              schema:
+                type: string
+            Set-Cookie:
+              schema:
+                type: string
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+  /api/auth/google/callback:
+    get:
+      summary: Завершить вход через Google
+      parameters:
+        - in: query
+          name: state
+          schema:
+            type: string
+        - in: query
+          name: code
+          description: Код авторизации при успешном ответе Google.
+          schema:
+            type: string
+        - in: query
+          name: error
+          description: Код ошибки, если Google не выдал код авторизации.
+          schema:
+            type: string
+      responses:
+        '303':
+          description: Возврат на главную. При успехе устанавливается защищённая cookie сессии, при отказе или ошибке адрес содержит auth=failed.
+          headers:
+            Location:
+              schema:
+                type: string
+            Set-Cookie:
+              schema:
+                type: string
+        '503':
+          $ref: '#/components/responses/AuthUnavailable'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/auth/me:
+    get:
+      summary: Получить профиль текущего пользователя
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: Профиль пользователя
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Profile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/auth/logout:
+    post:
+      summary: Отозвать текущую сессию и удалить её cookie
+      description: Повторный вызов без активной сессии также возвращает 204.
+      responses:
+        '204':
+          description: Выход выполнен
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+        '403':
+          $ref: '#/components/responses/ForbiddenOrigin'
+        '500':
+          $ref: '#/components/responses/ServerError'
   /api/sessions:
     post:
       summary: Создать сессию чекина
+      security:
+        - SessionCookie: []
       responses:
         '201':
           description: Сессия создана
@@ -42,12 +122,18 @@ paths:
                     type: integer
                     minimum: 1
                     example: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrigin'
         '500':
           $ref: '#/components/responses/ServerError'
   /api/sessions/{id}/state:
     post:
       summary: Сохранить выбранные состояния
       description: Повторный запрос заменяет состояния и текст сессии и обновляет updated_at.
+      security:
+        - SessionCookie: []
       parameters:
         - name: id
           in: path
@@ -94,8 +180,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrigin'
         '404':
-          description: Сессия не найдена
+          description: Чекин отсутствует или не принадлежит текущему пользователю
           content:
             application/json:
               schema:
@@ -103,7 +193,29 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
 components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-aikiduck-session
+      description: Cookie сессии на 7 дней с атрибутами Secure, HttpOnly и SameSite=Lax.
   schemas:
+    Profile:
+      type: object
+      required: [id, email, name, avatar_url]
+      properties:
+        id:
+          type: integer
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+          nullable: true
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
     Emotions:
       type: array
       minItems: 1
@@ -119,6 +231,24 @@ components:
         message:
           type: string
   responses:
+    AuthUnavailable:
+      description: Вход через Google пока не настроен
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Требуется действующая сессия входа
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ForbiddenOrigin:
+      description: Источник запроса отличается от origin приложения
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     ServerError:
       description: Внутренняя ошибка сохранения данных
       content:

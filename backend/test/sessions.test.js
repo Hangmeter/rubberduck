@@ -1,25 +1,66 @@
-const { test, after } = require('node:test');
+const { test, before, after, mock } = require('node:test');
+const { randomUUID } = require('node:crypto');
 const assert = require('node:assert/strict');
 const { Pool } = require('pg');
 if (!process.env.DATABASE_URL) throw new Error('Укажите DATABASE_URL отдельной тестовой базы');
+Object.assign(process.env, {
+  GOOGLE_CLIENT_ID: 'integration-client',
+  GOOGLE_CLIENT_SECRET: 'integration-client-secret',
+  GOOGLE_CALLBACK_URL: 'https://aikiduck.test/api/auth/google/callback',
+  SESSION_SECRET: 'test-secret-used-only-for-integration',
+});
 const app = require('../server');
 const db = new Pool({ connectionString: process.env.DATABASE_URL });
 const ids = [];
+const users = [];
+let headers;
+let otherHeaders;
+
+async function login() {
+  const identity = randomUUID();
+  const provider = mock.method(globalThis, 'fetch', async endpoint => endpoint.endsWith('/token') ?
+    Response.json({ access_token: 'mock-token' }) :
+    Response.json({ sub: identity, email: identity + '@example.test', email_verified: true }));
+  try {
+    const start = await app.inject('/api/auth/google');
+    const state = new URL(start.headers.location).searchParams.get('state');
+    const callback = await app.inject({
+      url: '/api/auth/google/callback?' + new URLSearchParams({ state, code: 'mock-code' }),
+      cookies: { [start.cookies[0].name]: start.cookies[0].value },
+    });
+    assert.equal(callback.statusCode, 303);
+    assert.equal(callback.headers.location, '/');
+    const session = callback.cookies[1];
+    const headers = { cookie: session.name + '=' + session.value };
+    const me = await app.inject({ url: '/api/auth/me', headers });
+    assert.equal(me.statusCode, 200);
+    users.push(me.json().id);
+    return headers;
+  } finally {
+    provider.mock.restore();
+  }
+}
+
+before(async () => {
+  headers = await login();
+  otherHeaders = await login();
+});
 
 after(async () => {
   await db.query('DELETE FROM sessions WHERE id = ANY($1::integer[])', [ids]);
+  await db.query('DELETE FROM users WHERE id = ANY($1::integer[])', [users]);
   await db.end();
   await app.close();
 });
 
 test('чекин сохраняется в PostgreSQL и повторный запрос обновляет одну запись', async () => {
-  const created = await app.inject({ method: 'POST', url: '/api/sessions' });
+  const created = await app.inject({ method: 'POST', url: '/api/sessions', headers });
   assert.equal(created.statusCode, 201);
   const { id } = created.json();
   ids.push(id);
   const text = "Не могу начать; '); DROP TABLE sessions; --";
   const url = `/api/sessions/${id}/state`;
-  let response = await app.inject({ method: 'POST', url, payload: {
+  let response = await app.inject({ method: 'POST', url, headers, payload: {
     emotions: ['ANXIETY', 'CHAOS', 'GUILT', 'FATIGUE'], user_text: text,
   } });
   assert.equal(response.statusCode, 200);
@@ -27,16 +68,24 @@ test('чекин сохраняется в PostgreSQL и повторный за
   let result = await db.query('SELECT emotion::text[] AS emotion, user_text FROM session_states WHERE session_id = $1', [id]);
   assert.deepEqual(result.rows[0].emotion, ['ANXIETY', 'CHAOS', 'GUILT', 'FATIGUE']);
   assert.equal(result.rows[0].user_text, text);
-  response = await app.inject({ method: 'POST', url, payload: { emotions: ['FROZEN'] } });
+  response = await app.inject({ method: 'POST', url, headers, payload: { emotions: ['FROZEN'] } });
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.json().emotions, ['FROZEN']);
   assert.equal(response.json().user_text, '');
   result = await db.query('SELECT count(*)::int AS count FROM session_states WHERE session_id = $1', [id]);
   assert.equal(result.rows[0].count, 1);
+  const owner = await db.query('SELECT user_id FROM sessions WHERE id = $1', [id]);
+  assert.equal(owner.rows[0].user_id, users[0]);
+  const foreign = await app.inject({
+    method: 'POST', url, headers: otherHeaders, payload: { emotions: ['SHAME'] },
+  });
+  assert.equal(foreign.statusCode, 404);
+  const unchanged = await db.query('SELECT emotion::text[] AS emotion FROM session_states WHERE session_id = $1', [id]);
+  assert.deepEqual(unchanged.rows[0].emotion, ['FROZEN']);
 });
 
 test('JSON Schema отклоняет некорректный выбор до записи в базу', async () => {
-  const created = await app.inject({ method: 'POST', url: '/api/sessions' });
+  const created = await app.inject({ method: 'POST', url: '/api/sessions', headers });
   const { id } = created.json(); ids.push(id);
   for (const payload of [
     {}, { emotions: [] }, { emotions: ['UNKNOWN'] },
@@ -44,21 +93,28 @@ test('JSON Schema отклоняет некорректный выбор до з
     { emotions: ['ANXIETY', 'CHAOS', 'GUILT', 'FATIGUE', 'FROZEN'] },
     { emotions: ['ANXIETY'], user_text: 'x'.repeat(1001) },
   ]) {
-    const response = await app.inject({ method: 'POST', url: `/api/sessions/${id}/state`, payload });
+    const response = await app.inject({ method: 'POST', url: `/api/sessions/${id}/state`, headers, payload });
     assert.equal(response.statusCode, 400, JSON.stringify(payload));
   }
   const result = await db.query('SELECT count(*)::int AS count FROM session_states WHERE session_id = $1', [id]);
   assert.equal(result.rows[0].count, 0);
   for (const invalid of ['0', '-1', 'abc', '2147483648']) {
-    const response = await app.inject({ method: 'POST', url: `/api/sessions/${invalid}/state`, payload: { emotions: ['SHAME'] } });
+    const response = await app.inject({ method: 'POST', url: `/api/sessions/${invalid}/state`, headers, payload: { emotions: ['SHAME'] } });
     assert.equal(response.statusCode, 400);
   }
 });
 
 test('отсутствующая сессия возвращает 404', async () => {
-  const created = await app.inject({ method: 'POST', url: '/api/sessions' });
+  const created = await app.inject({ method: 'POST', url: '/api/sessions', headers });
   const { id } = created.json();
   await db.query('DELETE FROM sessions WHERE id = $1', [id]);
-  const response = await app.inject({ method: 'POST', url: `/api/sessions/${id}/state`, payload: { emotions: ['SHAME'] } });
+  const response = await app.inject({ method: 'POST', url: `/api/sessions/${id}/state`, headers, payload: { emotions: ['SHAME'] } });
   assert.equal(response.statusCode, 404);
+});
+
+test('выход отзывает сохранённую сессию только текущего аккаунта', async () => {
+  const response = await app.inject({ method: 'POST', url: '/api/auth/logout', headers });
+  assert.equal(response.statusCode, 204);
+  assert.equal((await app.inject({ url: '/api/auth/me', headers })).statusCode, 401);
+  assert.equal((await app.inject({ url: '/api/auth/me', headers: otherHeaders })).statusCode, 200);
 });

@@ -36,6 +36,29 @@ docker compose exec db sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 
 ## Таблицы
 
+### `users` — профили пользователей
+
+| Поле | Тип | Ограничения и значение по умолчанию |
+| --- | --- | --- |
+| `id` | `SERIAL` → `INTEGER` | PK, следующее значение последовательности `users_id_seq` |
+| `google_id` | `TEXT` | NOT NULL, UNIQUE, постоянный идентификатор профиля Google (`sub`) |
+| `email` | `TEXT` | NOT NULL, подтверждённый адрес профиля Google |
+| `name` | `TEXT` | NULL допустим, имя профиля |
+| `avatar_url` | `TEXT` | NULL допустим, адрес изображения профиля |
+| `created_at` | `TIMESTAMP WITH TIME ZONE` | NOT NULL, `CURRENT_TIMESTAMP` |
+
+Индексы `users_pkey` и `users_google_id_key` обеспечивают уникальность `id` и `google_id`. Повторный вход обновляет профиль по `google_id`.
+
+### `auth_sessions` — сессии входа
+
+| Поле | Тип | Ограничения |
+| --- | --- | --- |
+| `token_hash` | `TEXT` | PK, HMAC токена из cookie |
+| `user_id` | `INTEGER` | NOT NULL, FK → `users(id)`, `ON DELETE CASCADE` |
+| `expires_at` | `TIMESTAMP WITH TIME ZONE` | NOT NULL, при выдаче сессии устанавливается срок 7 дней |
+
+Индексы `auth_sessions_pkey`, `idx_auth_sessions_user` и `idx_auth_sessions_expires_at` используются для поиска, каскадного удаления и очистки просроченных сессий. Выход удаляет соответствующую запись.
+
 ### `sessions` — сессии чекина
 
 Каждая запись обозначает отдельный чекин пользователя.
@@ -43,9 +66,10 @@ docker compose exec db sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 | Поле | Тип | Ключи | NULL допустим | По умолчанию | Назначение |
 | --- | --- | --- | --- | --- | --- |
 | `id` | `SERIAL` → `INTEGER` | PK | Нет | Следующее значение последовательности `sessions_id_seq` | Идентификатор сессии |
+| `user_id` | `INTEGER` | FK → `users(id)` | Да | Нет | Владелец нового чекина. Для старых записей допускается `NULL` |
 | `created_at` | `TIMESTAMP WITH TIME ZONE` | — | Да | `CURRENT_TIMESTAMP` | Время создания сессии |
 
-Индекс: `sessions_pkey` — уникальный B-tree по `id`, автоматически создаётся для PK.
+Индексы `sessions_pkey` и `idx_sessions_user` по `id` и `user_id` соответственно. `ON DELETE SET NULL` сохраняет чекины при удалении пользователя. Запись состояния разрешена только владельцу, чей `user_id` совпадает с текущей сессией входа.
 
 ### `session_states` — состояние пользователя
 
@@ -102,6 +126,8 @@ API принимает от 1 до 4 уникальных состояний в 
 
 | Родительская таблица | Дочерняя таблица | Записей на одну сессию |
 | --- | --- | --- |
+| `users` | `auth_sessions` | От 0 до нескольких |
+| `users` | `sessions` | От 0 до нескольких |
 | `sessions` | `session_states` | От 0 до 1 |
 | `sessions` | `session_insights` | От 0 до 1 |
 | `sessions` | `micro_actions` | От 0 до нескольких |
@@ -113,6 +139,17 @@ API принимает от 1 до 4 уникальных состояний в 
 Поля `TEXT` не имеют ограничений длины или запрета пустой строки на уровне этой схемы. `NOT NULL` запрещает только отсутствие значения.
 
 ## Обновление существующей базы
+
+`init.sql` применяется к пустому хранилищу. Для существующей БД примените [миграцию Google OAuth](../migrations/001-google-auth.sql) из корня проекта перед обновлением бэкенда. Миграция выполняется в транзакции и допускает повторный запуск.
+
+```bash
+docker compose exec -T db sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' \
+  < migrations/001-google-auth.sql
+```
+
+У существующих чекинов останется `user_id = NULL`. Новые чекины связываются с аккаунтом при создании.
+
+### Прежняя миграция поля `emotion`
 
 `init.sql` выполняется контейнером PostgreSQL только при создании пустого хранилища. Для существующей базы переход от одного состояния к массиву выполняется отдельно, до запуска новой версии бэкенда:
 

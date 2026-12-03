@@ -1,12 +1,36 @@
 const { describe, test, mock, beforeEach, afterEach, after } = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash, createHmac } = require('node:crypto');
+
+Object.assign(process.env, {
+  GOOGLE_CLIENT_ID: 'test-client',
+  GOOGLE_CLIENT_SECRET: 'test-client-secret',
+  GOOGLE_CALLBACK_URL: 'https://aikiduck.test/api/auth/google/callback',
+  SESSION_SECRET: 'test-secret-used-only-for-unit-tests',
+});
 const fastify = require('../server');
 const { pool } = fastify;
+const user = { id: 4, email: 'aikiduck@example.test', name: 'Aikiduck', avatar_url: null };
+const cookie = '__Host-aikiduck-session=' + 'A'.repeat(43);
+const headers = { cookie };
+const tokenHash = createHmac('sha256', process.env.SESSION_SECRET)
+  .update('session:' + 'A'.repeat(43)).digest('base64url');
 
 // Pool создаётся при импорте, но соединения открываются только по запросу.
 // Подменяем query у того же экземпляра, который используют HTTP-маршруты.
 describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: false }, () => {
   let query;
+
+  function authenticatedQuery(handle) {
+    query.mock.mockImplementation(async (sql, params) => {
+      if (/FROM auth_sessions AS s/.test(sql)) {
+        assert.match(sql, /s.expires_at > CURRENT_TIMESTAMP/);
+        assert.deepEqual(params, [tokenHash]);
+        return { rows: [user] };
+      }
+      return handle(sql, params);
+    });
+  }
 
   beforeEach(() => {
     // Неожиданный SQL не должен обращаться к реальной БД.
@@ -18,11 +42,6 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
   afterEach(() => {
     // Восстанавливаем методы даже после падения assert, чтобы тесты были независимы.
     mock.restoreAll();
-  });
-
-  after(async () => {
-    // onClose также вызывает pool.end(): процесс завершается без открытых хэндлов.
-    await fastify.close();
   });
 
   test('импорт не запускает HTTP-сервер и не подключается к БД', () => {
@@ -38,6 +57,7 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     assert.match(response.body, /<!DOCTYPE html>/i);
     assert.match(response.body, /Aikiduck/);
     assert.match(response.body, /Оценить своё состояние/);
+    assert.match(response.body, /Войти через Google/);
     assert.equal(query.mock.callCount(), 0);
   });
 
@@ -49,62 +69,62 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
   });
 
   test('POST /api/sessions возвращает id созданного чекина', async () => {
-    query.mock.mockImplementation(async () => ({ rows: [{ id: 7 }] }));
-    const response = await fastify.inject({ method: 'POST', url: '/api/sessions' });
+    authenticatedQuery(() => ({ rows: [{ id: 7 }] }));
+    const response = await fastify.inject({ method: 'POST', url: '/api/sessions', headers });
     assert.equal(response.statusCode, 201);
     assert.deepEqual(response.json(), { id: 7 });
-    assert.equal(query.mock.callCount(), 1);
-    assert.match(query.mock.calls[0].arguments[0], /INSERT INTO sessions DEFAULT VALUES RETURNING id/);
+    assert.equal(query.mock.callCount(), 2);
+    const [sql, params] = query.mock.calls[1].arguments;
+    assert.match(sql, /INSERT INTO sessions \(user_id\) VALUES \(\$1\)/);
+    assert.deepEqual(params, [user.id]);
   });
 
   test('сохранение состояний передаёт данные SQL-параметрами', async () => {
     // Текст с SQL-символами остаётся параметром и не попадает в строку запроса.
     const userText = "Тревожно; '); DROP TABLE sessions; --";
     const saved = { session_id: 7, emotions: ['ANXIETY', 'CHAOS'], user_text: userText };
-    query.mock.mockImplementation(async () => ({ rows: [saved] }));
+    authenticatedQuery(() => ({ rows: [saved] }));
     const response = await fastify.inject({
-      method: 'POST', url: '/api/sessions/7/state',
+      method: 'POST', url: '/api/sessions/7/state', headers,
       payload: { emotions: ['ANXIETY', 'CHAOS'], user_text: userText },
     });
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), saved);
-    assert.equal(query.mock.callCount(), 1);
-    const [sql, params] = query.mock.calls[0].arguments;
+    assert.equal(query.mock.callCount(), 2);
+    const [sql, params] = query.mock.calls[1].arguments;
     assert.equal(typeof sql, 'string');
     assert.match(sql, /INSERT INTO session_states/);
-    assert.match(sql, /VALUES\s*\(\$1,\s*\$2::emotion_type\[\],\s*\$3\)/);
-    assert.deepEqual(params, [7, ['ANXIETY', 'CHAOS'], userText]);
+    assert.match(sql, /SELECT id, \$2::emotion_type\[\], \$3 FROM sessions WHERE id = \$1 AND user_id = \$4/);
+    assert.deepEqual(params, [7, ['ANXIETY', 'CHAOS'], userText, user.id]);
     assert.equal(sql.includes(userText), false);
   });
 
   test('неправильный выбор отклоняется до вызова query', async () => {
     const response = await fastify.inject({
-      method: 'POST', url: '/api/sessions/7/state', payload: { emotions: [] },
+      method: 'POST', url: '/api/sessions/7/state', headers, payload: { emotions: [] },
     });
     assert.equal(response.statusCode, 400);
     assert.equal(query.mock.callCount(), 0);
   });
 
-  test('ошибка внешнего ключа возвращает 404 для отсутствующей сессии', async () => {
-    query.mock.mockImplementation(async () => {
-      throw Object.assign(new Error('Нет сессии'), { code: '23503' });
-    });
+  test('чужой или отсутствующий чекин возвращает 404', async () => {
+    authenticatedQuery(() => ({ rows: [] }));
     const response = await fastify.inject({
-      method: 'POST', url: '/api/sessions/7/state', payload: { emotions: ['FROZEN'] },
+      method: 'POST', url: '/api/sessions/7/state', headers, payload: { emotions: ['FROZEN'] },
     });
     assert.equal(response.statusCode, 404);
     assert.deepEqual(response.json(), { message: 'Сессия не найдена' });
-    assert.equal(query.mock.callCount(), 1);
+    assert.equal(query.mock.callCount(), 2);
   });
 
   test('сбой БД возвращает 500 без утечки деталей, сервер продолжает работать', async () => {
-    query.mock.mockImplementation(async () => {
+    authenticatedQuery(() => {
       throw new Error('Служебные детали подключения к БД');
     });
     // Покрываем общий обработчик и проброс ошибки из сохранения состояний.
     for (const request of [
-      { method: 'POST', url: '/api/sessions' },
-      { method: 'POST', url: '/api/sessions/7/state', payload: { emotions: ['FROZEN'] } },
+      { method: 'POST', url: '/api/sessions', headers },
+      { method: 'POST', url: '/api/sessions/7/state', headers, payload: { emotions: ['FROZEN'] } },
     ]) {
       const response = await fastify.inject(request);
       assert.equal(response.statusCode, 500);
@@ -112,8 +132,150 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
         message: 'Не удалось сохранить данные. Попробуйте ещё раз.',
       });
     }
-    assert.equal(query.mock.callCount(), 2);
+    assert.equal(query.mock.callCount(), 4);
     const health = await fastify.inject({ method: 'GET', url: '/api/health' });
     assert.equal(health.statusCode, 200);
   });
+});
+
+describe('Вход через Google', { concurrency: false }, () => {
+  let db;
+  let google;
+
+  beforeEach(() => {
+    db = mock.method(pool, 'query', async () => { throw new Error('Неожиданный SQL'); });
+    google = mock.method(globalThis, 'fetch', async () => { throw new Error('Неожиданный вызов Google'); });
+  });
+  afterEach(() => mock.restoreAll());
+
+  async function begin() {
+    const response = await fastify.inject('/api/auth/google');
+    return { response, url: new URL(response.headers.location), flow: response.cookies[0] };
+  }
+
+  function callback(url, flow, state = url.searchParams.get('state')) {
+    return fastify.inject({
+      method: 'GET', url: '/api/auth/google/callback?' + new URLSearchParams({ code: 'test-code', state }),
+      headers: { cookie: flow.name + '=' + flow.value },
+    });
+  }
+
+  test('гость не может получить профиль или записать чекин', async () => {
+    for (const request of [
+      { method: 'GET', url: '/api/auth/me' },
+      { method: 'POST', url: '/api/sessions' },
+      { method: 'POST', url: '/api/sessions/7/state', payload: { emotions: ['ANXIETY'] } },
+    ]) {
+      const response = await fastify.inject(request);
+      assert.equal(response.statusCode, 401);
+    }
+    assert.equal(db.mock.callCount(), 0);
+  });
+
+  test('OAuth проверяет state, подпись и срок действия до обращения к Google', async () => {
+    const { url, flow } = await begin();
+    const tampered = { ...flow, value: (flow.value[0] === 'a' ? 'b' : 'a') + flow.value.slice(1) };
+    const payload = Buffer.from(JSON.stringify({
+      state: url.searchParams.get('state'), verifier: 'expired', expiresAt: Date.now() - 1,
+    })).toString('base64url');
+    const signature = createHmac('sha256', process.env.SESSION_SECRET).update('oauth:' + payload).digest('base64url');
+    const expired = { ...flow, value: payload + '.' + signature };
+    for (const attempt of [await callback(url, flow, 'неверный state'), await callback(url, tampered), await callback(url, expired)]) {
+      assert.equal(attempt.statusCode, 303);
+      assert.equal(attempt.headers.location, '/?auth=failed');
+      assert.equal(attempt.cookies[0].maxAge, 0);
+    }
+    assert.equal(google.mock.callCount(), 0);
+    assert.equal(db.mock.callCount(), 0);
+  });
+
+  test('OAuth создаёт сессию, профиль доступен повторно, а выход отзывает cookie', async () => {
+    const { response, url, flow } = await begin();
+    assert.equal(response.statusCode, 302);
+    assert.equal(url.origin, 'https://accounts.google.com');
+    assert.equal(url.searchParams.get('redirect_uri'), process.env.GOOGLE_CALLBACK_URL);
+    assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+    assert.equal(flow.name, '__Host-aikiduck-oauth');
+    assert.equal(flow.httpOnly, true);
+    assert.equal(flow.secure, true);
+    assert.equal(flow.sameSite, 'Lax');
+    assert.equal(flow.maxAge, 600);
+
+    google.mock.mockImplementation(async (endpoint, options) => {
+      if (endpoint === 'https://oauth2.googleapis.com/token') {
+        assert.equal(options.body.get('code'), 'test-code');
+        assert.equal(options.body.get('redirect_uri'), process.env.GOOGLE_CALLBACK_URL);
+        const codeChallenge = createHash('sha256').update(options.body.get('code_verifier')).digest('base64url');
+        assert.equal(codeChallenge, url.searchParams.get('code_challenge'));
+        return Response.json({ access_token: 'mock-access-token' });
+      }
+      assert.equal(endpoint, 'https://openidconnect.googleapis.com/v1/userinfo');
+      assert.equal(options.headers.Authorization, 'Bearer mock-access-token');
+      return Response.json({ sub: 'google-123', email: user.email, email_verified: true, name: user.name });
+    });
+
+    let storedHash;
+    db.mock.mockImplementation(async (sql, params) => {
+      if (sql.includes('INSERT INTO users')) {
+        assert.match(sql, /ON CONFLICT \(google_id\)/);
+        assert.match(sql, /INSERT INTO auth_sessions/);
+        assert.deepEqual(params.slice(0, 4), ['google-123', user.email, user.name, null]);
+        assert.equal(params[5], 604800);
+        storedHash = params[4];
+        return { rows: [] };
+      }
+      if (sql.startsWith('DELETE FROM auth_sessions')) {
+        assert.deepEqual(params, [storedHash]);
+        storedHash = undefined;
+        return { rows: [] };
+      }
+      assert.match(sql, /s.expires_at > CURRENT_TIMESTAMP/);
+      return { rows: params[0] === storedHash ? [user] : [] };
+    });
+
+    const result = await callback(url, flow);
+    assert.equal(result.statusCode, 303);
+    assert.equal(result.headers.location, '/');
+    assert.equal(result.cookies[0].maxAge, 0);
+    const session = result.cookies[1];
+    assert.equal(session.name, '__Host-aikiduck-session');
+    assert.equal(session.secure, true);
+    assert.equal(session.httpOnly, true);
+    assert.equal(session.sameSite, 'Lax');
+    assert.equal(session.maxAge, 604800);
+    assert.notEqual(storedHash, session.value);
+    const headers = { cookie: session.name + '=' + session.value };
+    for (let i = 0; i < 2; i++) {
+      const me = await fastify.inject({ url: '/api/auth/me', headers });
+      assert.equal(me.statusCode, 200);
+      assert.equal(me.headers['cache-control'], 'no-store');
+      assert.deepEqual(me.json(), user);
+    }
+
+    const blocked = await fastify.inject({
+      method: 'POST', url: '/api/auth/logout', headers: { ...headers, origin: 'https://other.example.test' },
+    });
+    assert.equal(blocked.statusCode, 403);
+    const logout = await fastify.inject({ method: 'POST', url: '/api/auth/logout', headers });
+    assert.equal(logout.statusCode, 204);
+    assert.equal(logout.cookies[0].maxAge, 0);
+    assert.equal((await fastify.inject({ url: '/api/auth/me', headers })).statusCode, 401);
+    assert.equal((await fastify.inject({ method: 'POST', url: '/api/auth/logout' })).statusCode, 204);
+  });
+
+  test('провайдер без подтверждённого email не создаёт сессию', async () => {
+    const { url, flow } = await begin();
+    google.mock.mockImplementation(async endpoint => endpoint.endsWith('/token') ?
+      Response.json({ access_token: 'mock-token' }) :
+      Response.json({ sub: 'google-123', email: user.email, email_verified: false }));
+    const response = await callback(url, flow);
+    assert.equal(response.headers.location, '/?auth=failed');
+    assert.equal(response.cookies.length, 1);
+    assert.equal(db.mock.callCount(), 0);
+  });
+});
+
+after(async () => {
+  // Один экземпляр Fastify и его пул обслуживают оба набора тестов.
+  await fastify.close();
 });
