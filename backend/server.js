@@ -91,3 +91,6 @@ const start = async () => {
 
 if (require.main === module) start();
 module.exports = fastify;
+
+// Экспорт пула позволяет тестам подменять query без подключения к PostgreSQL.
+module.exports.pool = pool;
