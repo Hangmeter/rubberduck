@@ -9,9 +9,6 @@ services:
       POSTGRES_USER: ${DB_USER:-rubberduck_user}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-rubberduckrpass}
       POSTGRES_DB: ${DB_NAME:-rubberduck_db}
-    ports:
-      - "127.0.0.1:5452:5432"
-      #- "5452:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       # Скрипт инициализации таблиц (подмонтируем из проекта)
@@ -25,8 +22,6 @@ services:
     restart: always
     # На этапе скелета запускаем контейнер в режиме ожидания кода
     command: sh -c "cd /app && npm install --quiet && node server.js"
-    ports:
-      - "127.0.0.1:8100:8100" # Открываем веб-порт наружу
     volumes:
       - ./backend:/app
     environment:
@@ -37,10 +32,34 @@ services:
       - db
     networks:
       - rubberduck_network
+      - proxy_network
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      AIKIDUCK_DOMAIN: ${AIKIDUCK_DOMAIN:-localhost}
+      # Внутренний запрос к бэкенду идёт напрямую, даже если Docker настроил HTTP_PROXY.
+      NO_PROXY: backend,localhost,127.0.0.1,::1
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - backend
+    networks:
+      - proxy_network
 
 volumes:
   postgres_data:
+  caddy_data:
+  caddy_config:
 
 networks:
   rubberduck_network:
+    driver: bridge
+  proxy_network:
     driver: bridge

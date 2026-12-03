@@ -1,0 +1,11 @@
+{
+	acme_ca https://acme-v02.api.letsencrypt.org/directory
+
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$AIKIDUCK_DOMAIN} {
+	reverse_proxy backend:8100
+}
