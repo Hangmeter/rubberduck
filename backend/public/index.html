@@ -16,6 +16,9 @@
         .cta-button:disabled { opacity: .55; cursor: default; transform: none; }
         #selection-count { margin-bottom: 16px; }
         .request-error { color: #9b2c2c; padding: 0 24px 24px; }
+        .account-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; padding: 14px 20px; }
+        #account-name { overflow-wrap: anywhere; }
+        .account-action { color: #2b6cb0; background: #fff; border: 1px solid #3182ce; border-radius: 8px; padding: 8px 12px; font: inherit; cursor: pointer; }
         /* Базовые стили */
         * {
             box-sizing: border-box;
@@ -233,6 +236,11 @@
 <body>
 
     <main class="app-container">
+    <header class="account-bar" aria-label="Аккаунт">
+        <a id="google-login" class="account-action" href="/api/auth/google" hidden>Войти через Google</a>
+        <p id="account-name" role="status" hidden></p>
+        <button id="logout-button" class="account-action" type="button" hidden>Выйти</button>
+    </header>
     <div id="welcome-screen">
         <!-- Верхний блок: Утка + Слоган + Описание -->
         <div class="hero-section">
@@ -278,7 +286,8 @@
 
         <!-- Кнопка -->
         <div class="cta-section">
-            <button id="start-button" class="cta-button" type="button">Оценить своё состояние</button>
+            <button id="start-button" class="cta-button" type="button" disabled>Оценить своё состояние</button>
+            <p id="login-hint" hidden>Войдите через Google, чтобы сохранить свой чекин.</p>
             <div class="cta-subtext">
                 Начните с честного чекина, остальное вместе <span class="cta-arrow">→</span>
             </div>

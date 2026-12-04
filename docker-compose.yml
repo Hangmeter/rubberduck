@@ -28,6 +28,10 @@ services:
       - DATABASE_URL=postgres://${DB_USER:-rubberduck_user}:${DB_PASSWORD:-rubberduckrpass}@db:5432/${DB_NAME:-rubberduck_db}
       - PORT=8100
       - NODE_ENV=development
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
+      - GOOGLE_CALLBACK_URL=${GOOGLE_CALLBACK_URL:-}
+      - SESSION_SECRET=${SESSION_SECRET:-}
     depends_on:
       - db
     networks:
