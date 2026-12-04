@@ -104,6 +104,8 @@ fastify.get('/api/auth/google', async (request, reply) => {
     client_id: GOOGLE_CLIENT_ID, redirect_uri: callback.href, response_type: 'code',
     scope: 'openid email profile', state, code_challenge_method: 'S256',
     code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+    // Google показывает выбор аккаунта даже при активной сессии в браузере.
+    prompt: 'select_account',
   });
   return reply.header('Set-Cookie', setCookie(flowCookie, `${encoded}.${digest('oauth', encoded)}`, flowSeconds))
     .redirect(url.href);
