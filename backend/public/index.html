@@ -61,15 +61,17 @@
         }
 
         .hero-image {
-            flex: 1;
-            max-width: 50%;
-            aspect-ratio: 1 / 1;
-            background-color: #e2e8f0;
+            flex: 0 0 50%;
+            min-width: 0;
             border-radius: 20px;
-            background-image: url('https://images.unsplash.com/photo-1555852095-65f4a34a7b2c?auto=format&fit=crop&w=600&q=80');
-            background-size: cover;
-            background-position: center;
+            overflow: hidden;
             box-shadow: 0 8px 20px rgba(0,0,0,0.1);
+        }
+
+        .hero-image img {
+            display: block;
+            width: 100%;
+            height: auto;
         }
 
         .hero-text {
@@ -215,7 +217,9 @@
             }
 
             .hero-image {
-                max-width: 70%;
+                flex: none;
+                width: 70%;
+                max-width: 320px;
                 margin-bottom: 15px;
             }
 
@@ -244,7 +248,9 @@
     <div id="welcome-screen">
         <!-- Верхний блок: Утка + Слоган + Описание -->
         <div class="hero-section">
-            <div class="hero-image" title="Здесь будет изображение Aikiduck"></div>
+            <div class="hero-image">
+                <img src="/images/aikiduck-app-logo-345x345.png" width="345" height="345" alt="Айки-утка в кимоно">
+            </div>
             <div class="hero-text">
                 <h1 class="brand-title">Aikiduck</h1>
                 
