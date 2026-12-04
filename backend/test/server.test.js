@@ -193,6 +193,7 @@ describe('Вход через Google', { concurrency: false }, () => {
     const { response, url, flow } = await begin();
     assert.equal(response.statusCode, 302);
     assert.equal(url.origin, 'https://accounts.google.com');
+    assert.equal(url.searchParams.get('prompt'), 'select_account');
     assert.equal(url.searchParams.get('redirect_uri'), process.env.GOOGLE_CALLBACK_URL);
     assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
     assert.equal(flow.name, '__Host-aikiduck-oauth');

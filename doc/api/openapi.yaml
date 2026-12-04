@@ -31,7 +31,7 @@ paths:
       summary: Начать вход через Google
       responses:
         '302':
-          description: Переход к Google с PKCE. Временная cookie связывает запрос с браузером.
+          description: Переход к Google с PKCE и параметром prompt=select_account для показа выбора аккаунта при каждом входе. Временная cookie связывает запрос с браузером.
           headers:
             Location:
               schema:
