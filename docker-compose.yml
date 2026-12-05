@@ -40,6 +40,7 @@ services:
 
   caddy:
     image: caddy:2-alpine
+    container_name: rubberduck_caddy
     restart: unless-stopped
     ports:
       - "80:80"

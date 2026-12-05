@@ -22,7 +22,7 @@ assignees: []
 - [ ] Юнит-тесты (`test/server.test.js`)
 
 ## Критерии приемки (Definition of Done)
-- [ ] Код строго соответствует техническому регламенту (`doc/rules.md`): CommonJS, без TypeScript и сторонних библиотек, параметризованные SQL-запросы
+- [ ] Код строго соответствует техническому регламенту `CODING_GUIDELINES.md`
 - [ ] Все новые/измененные эндпоинты покрыты тестами в `test/server.test.js`, команда `npm test` проходит без ошибок
 - [ ] При изменении `init.sql` выполнена проверка через `bash /workspace/rubberduck-setup/start.sh`
 - [ ] Документация (`doc/api/openapi.yaml`, `doc/db_schema.md`) обновлена атомарно в этом же PR
