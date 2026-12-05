@@ -35,7 +35,8 @@ CREATE INDEX idx_auth_sessions_expires_at ON auth_sessions(expires_at);
 CREATE TABLE sessions (
     id SERIAL PRIMARY KEY,
     user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    context_text TEXT NULL
 );
 
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS context_text TEXT NULL;
