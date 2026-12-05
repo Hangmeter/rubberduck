@@ -11,6 +11,8 @@ const form = document.querySelector('#state-form');
 const contextForm = document.querySelector('#context-form');
 const contextInput = document.querySelector('#context-text');
 const supportButton = document.querySelector('#support-button');
+const supportStatus = document.querySelector('#support-status');
+const supportAnswer = document.querySelector('#support-answer');
 const backButton = document.querySelector('#back-button');
 const stateScreen = document.querySelector('#state-screen');
 const contextScreen = document.querySelector('#context-screen');
@@ -41,6 +43,7 @@ function resetCheckin() {
   sessionId = undefined;
   form.reset();
   contextForm.reset();
+  supportAnswer.textContent = '';
   updateSelection();
   document.querySelector('#welcome-screen').hidden = false;
   stateScreen.hidden = true;
@@ -161,6 +164,11 @@ backButton.addEventListener('click', () => {
   document.querySelector('#state-title').focus();
 });
 
+document.querySelector('#home-button').addEventListener('click', () => {
+  resetCheckin();
+  startButton.focus();
+});
+
 contextForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const emotions = [...options.querySelectorAll(':checked')].map(input => input.value);
@@ -168,10 +176,12 @@ contextForm.addEventListener('submit', async (event) => {
   saving = true;
   logoutButton.disabled = supportButton.disabled = backButton.disabled = true;
   contextInput.readOnly = true;
+  supportStatus.textContent = 'Айки-утка прислушивается к вашему состоянию…';
   updateSelection();
   error.hidden = true;
   try {
-    await post(`/api/sessions/${sessionId}/state`, { emotions, context_text: contextInput.value });
+    const checkin = await post(`/api/sessions/${sessionId}/state`, { emotions, context_text: contextInput.value });
+    supportAnswer.textContent = checkin.ai_response ?? checkin.support_message;
     contextForm.reset();
     contextScreen.hidden = true;
     document.querySelector('#saved-screen').hidden = false;
@@ -180,6 +190,7 @@ contextForm.addEventListener('submit', async (event) => {
     handleCheckinError(err, 'Не получилось сохранить чекин. Ваш текст и выбор здесь. Можно попробовать ещё раз.');
   } finally {
     saving = false;
+    supportStatus.textContent = '';
     logoutButton.disabled = supportButton.disabled = backButton.disabled = false;
     contextInput.readOnly = false;
     updateSelection();

@@ -20,6 +20,7 @@ const tokenHash = createHmac('sha256', process.env.SESSION_SECRET)
 // Подменяем query у того же экземпляра, который используют HTTP-маршруты.
 describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: false }, () => {
   let query;
+  let originalDeepSeekKey;
 
   function authenticatedQuery(handle) {
     query.mock.mockImplementation(async (sql, params) => {
@@ -33,6 +34,8 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
   }
 
   beforeEach(() => {
+    originalDeepSeekKey = process.env.DEEPSEEK_API_KEY;
+    delete process.env.DEEPSEEK_API_KEY;
     // Неожиданный SQL не должен обращаться к реальной БД.
     query = mock.method(pool, 'query', async () => {
       throw new Error('Для запроса не настроен ответ мока');
@@ -42,6 +45,8 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
   afterEach(() => {
     // Восстанавливаем методы даже после падения assert, чтобы тесты были независимы.
     mock.restoreAll();
+    if (originalDeepSeekKey === undefined) delete process.env.DEEPSEEK_API_KEY;
+    else process.env.DEEPSEEK_API_KEY = originalDeepSeekKey;
   });
 
   test('импорт не запускает HTTP-сервер и не подключается к БД', () => {
@@ -90,7 +95,10 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
       payload: { emotions: ['ANXIETY', 'CHAOS'], user_text: userText, context_text: context },
     });
     assert.equal(response.statusCode, 200);
-    assert.deepEqual(response.json(), saved);
+    const { ai_response, support_message, ...checkin } = response.json();
+    assert.deepEqual(checkin, saved);
+    assert.equal(ai_response, null);
+    assert.match(support_message, /чекин сохранён/);
     assert.equal(query.mock.callCount(), 2);
     const [sql, params] = query.mock.calls[1].arguments;
     assert.equal(typeof sql, 'string');
@@ -102,7 +110,8 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     assert.equal(sql.includes(context), false);
   });
 
-  test('пропуск шага сохраняет маркеры с пустым контекстом', async () => {
+  test('без ключа сохраняются маркеры, а клиент получает резервное сообщение', async () => {
+    const provider = mock.method(globalThis, 'fetch', async () => { throw new Error('Неожиданный вызов DeepSeek'); });
     const saved = { session_id: 7, emotions: ['FROZEN'], user_text: '', context_text: null };
     authenticatedQuery(() => ({ rows: [saved] }));
     const response = await fastify.inject({
@@ -110,8 +119,73 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
       payload: { emotions: ['FROZEN'], context_text: '  \n' },
     });
     assert.equal(response.statusCode, 200);
-    assert.deepEqual(response.json(), saved);
+    const { ai_response, support_message, ...checkin } = response.json();
+    assert.deepEqual(checkin, saved);
+    assert.equal(ai_response, null);
+    assert.match(support_message, /чекин сохранён/);
+    assert.equal(provider.mock.callCount(), 0);
     assert.deepEqual(query.mock.calls[1].arguments[1], [7, ['FROZEN'], '', user.id, null, true]);
+  });
+
+  test('DeepSeek получает маркеры и контекст, а сгенерированный ответ сохраняется', async () => {
+    process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
+    const context = 'Трудно открыть черновик.';
+    const answer = 'Похоже, вам сейчас тревожно.\n\nЕсли хочется, можно открыть черновик на одну минуту.';
+    const saved = { session_id: 7, emotions: ['ANXIETY'], user_text: '', context_text: context };
+    authenticatedQuery(sql => {
+      if (sql.includes('WITH checkin AS')) return { rows: [{ ...saved, version: '12' }] };
+      return { rowCount: 1, rows: [{ ai_response: answer }] };
+    });
+    const provider = mock.method(globalThis, 'fetch', async () =>
+      Response.json({ choices: [{ message: { content: answer } }] }));
+    const response = await fastify.inject({
+      method: 'POST', url: '/api/sessions/7/state', headers,
+      payload: { emotions: ['ANXIETY'], context_text: context },
+    });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), { ...saved, ai_response: answer });
+    assert.equal(provider.mock.callCount(), 1);
+    const [url, options] = provider.mock.calls[0].arguments;
+    assert.equal(url, 'https://api.deepseek.com/chat/completions');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.Authorization, 'Bearer mock-deepseek-key');
+    assert.ok(options.signal instanceof AbortSignal);
+    const { model, messages } = JSON.parse(options.body);
+    assert.equal(model, 'deepseek-flash');
+    assert.equal(messages[0].role, 'system');
+    assert.match(messages[0].content, /Aikiduck/);
+    assert.equal(messages[1].role, 'user');
+    assert.deepEqual(JSON.parse(messages[1].content), { emotions: ['ANXIETY'], context_text: context });
+    assert.equal(query.mock.callCount(), 3);
+    const [sql, params] = query.mock.calls[2].arguments;
+    assert.match(sql, /UPDATE sessions SET ai_response = \$3/);
+    assert.match(sql, /xmin::text = \$4/);
+    assert.deepEqual(params, [7, user.id, answer, '12']);
+  });
+
+  test('ошибка или пустой ответ DeepSeek не отменяет сохранённый чекин', async () => {
+    process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
+    authenticatedQuery(() => ({ rows: [{
+      session_id: 7, emotions: ['FROZEN'], user_text: '', context_text: null, version: '12',
+    }] }));
+    const provider = mock.method(globalThis, 'fetch');
+    for (const fail of [
+      async () => new Response(null, { status: 429 }),
+      async () => { throw new DOMException('Timeout', 'TimeoutError'); },
+      async () => Response.json({ choices: [{ message: { content: '   ' } }] }),
+    ]) {
+      provider.mock.mockImplementation(fail);
+      const response = await fastify.inject({
+        method: 'POST', url: '/api/sessions/7/state', headers, payload: { emotions: ['FROZEN'] },
+      });
+      assert.equal(response.statusCode, 200);
+      assert.equal(response.json().ai_response, null);
+      assert.match(response.json().support_message, /чекин сохранён/);
+    }
+    assert.equal(query.mock.callCount(), 6);
+    assert.equal(provider.mock.callCount(), 3);
+    const { messages } = JSON.parse(provider.mock.calls[0].arguments[1].body);
+    assert.deepEqual(JSON.parse(messages[1].content), { emotions: ['FROZEN'] });
   });
 
   test('слишком длинный контекст и значения другого типа отклоняются без записи в БД', async () => {

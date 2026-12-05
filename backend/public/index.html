@@ -19,6 +19,9 @@
         .context-form { display: grid; gap: 12px; }
         .context-form textarea { width: 100%; min-height: 12rem; resize: vertical; padding: 12px; border: 1px solid #718096; border-radius: 12px; color: inherit; font: inherit; }
         .context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+        .support-card { background: #f8fafc; border: 1px solid #cbd5e0; border-radius: 16px; padding: 20px; }
+        .support-card p { margin-top: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+        #support-status:empty { position: absolute; }
         .account-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; padding: 14px 20px; }
         #account-name { overflow-wrap: anywhere; }
         .account-action { color: #2b6cb0; background: #fff; border: 1px solid #3182ce; border-radius: 8px; padding: 8px 12px; font: inherit; cursor: pointer; }
@@ -319,15 +322,21 @@
         <form id="context-form" class="context-form">
             <label for="context-text">Что сейчас даётся трудно? (необязательно)</label>
             <textarea id="context-text" name="context_text" maxlength="4000" placeholder="Опишите, что с вами происходит, в чём трудность. Вы можете пропустить этот шаг, но если напишете, я смогу помочь вам более содержательно и точно"></textarea>
+            <p class="cta-subtext">Чтобы подготовить ответ, Айки-утка передаст выбранные состояния и текст в DeepSeek.</p>
             <div class="context-actions">
                 <button id="support-button" class="cta-button" type="submit">Получить поддержку</button>
                 <button id="back-button" class="account-action" type="button">Назад</button>
             </div>
         </form>
+        <p id="support-status" role="status"></p>
     </section>
     <section id="saved-screen" class="content-section" hidden aria-labelledby="saved-title">
         <h1 id="saved-title" tabindex="-1">Чекин сохранён</h1>
-        <p>Спасибо, что прислушались к себе. Ответы Айки-утки пока недоступны.</p>
+        <article class="support-card" aria-labelledby="support-title">
+            <h2 id="support-title">Ответ Айки-утки</h2>
+            <p id="support-answer"></p>
+        </article>
+        <button id="home-button" class="account-action" type="button">На главный экран</button>
     </section>
     <p id="request-error" class="request-error" role="alert" hidden></p>
     </main>
