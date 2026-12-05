@@ -202,6 +202,13 @@ fastify.post('/api/sessions', { preHandler: requireUser }, async (request, reply
 
 // JSON Schema проверяет выбор до обращения к БД; pg передаёт массив параметром.
 fastify.post('/api/sessions/:id/state', {
+  async preValidation(request, reply) {
+    // Не даём общей настройке Fastify преобразовать число или boolean в текст.
+    const context = request.body?.context_text;
+    if (context != null && typeof context !== 'string') {
+      return reply.code(400).send({ message: 'Контекст должен быть текстом.' });
+    }
+  },
   preHandler: requireUser,
   schema: {
     params: {
@@ -218,22 +225,34 @@ fastify.post('/api/sessions/:id/state', {
           items: { type: 'string', enum: emotions },
         },
         user_text: { type: 'string', maxLength: 1000, default: '' },
+        context_text: { type: ['string', 'null'], maxLength: 4000, pattern: '^[^\\u0000]*$' },
       },
     },
   },
 }, async (request, reply) => {
   const { id } = request.params;
-  const { emotions: selected, user_text } = request.body;
-  // Проверяем владельца в том же запросе, который сохраняет состояния.
+  const { emotions: selected, user_text, context_text } = request.body;
+  const context = context_text?.trim() ? context_text : null;
+  // Проверка владельца и запись контекста и маркеров выполняются одним SQL-запросом.
+  // Если контекст не передан, сохраняем прежнее значение для совместимости с текущими клиентами.
   // text[] в RETURNING позволяет pg вернуть JSON-массив для пользовательского ENUM.
   const { rows } = await pool.query(`
-      INSERT INTO session_states (session_id, emotion, user_text)
-      SELECT id, $2::emotion_type[], $3 FROM sessions WHERE id = $1 AND user_id = $4
-      ON CONFLICT (session_id) DO UPDATE
-      SET emotion = EXCLUDED.emotion, user_text = EXCLUDED.user_text,
-          updated_at = CURRENT_TIMESTAMP
-      RETURNING session_id, emotion::text[] AS emotions, user_text
-    `, [id, selected, user_text, request.user.id]);
+      WITH checkin AS (
+        UPDATE sessions
+        SET context_text = CASE WHEN $6::boolean THEN $5::text ELSE context_text END
+        WHERE id = $1 AND user_id = $4
+        RETURNING id, context_text
+      ), saved_state AS (
+        INSERT INTO session_states (session_id, emotion, user_text)
+        SELECT id, $2::emotion_type[], $3 FROM checkin
+        ON CONFLICT (session_id) DO UPDATE
+        SET emotion = EXCLUDED.emotion, user_text = EXCLUDED.user_text,
+            updated_at = CURRENT_TIMESTAMP
+        RETURNING session_id, emotion::text[] AS emotions, user_text
+      )
+      SELECT saved_state.*, checkin.context_text FROM saved_state
+      JOIN checkin ON checkin.id = saved_state.session_id
+    `, [id, selected, user_text, request.user.id, context, context_text !== undefined]);
   if (!rows.length) return reply.code(404).send({ message: 'Сессия не найдена' });
   return rows[0];
 });

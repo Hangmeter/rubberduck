@@ -60,11 +60,13 @@ test('чекин сохраняется в PostgreSQL и повторный за
   ids.push(id);
   const text = "Не могу начать; '); DROP TABLE sessions; --";
   const url = `/api/sessions/${id}/state`;
+  const context = '  Кажется, мысли разбегаются.\n'.padEnd(4000, 'я');
   let response = await app.inject({ method: 'POST', url, headers, payload: {
-    emotions: ['ANXIETY', 'CHAOS', 'GUILT', 'FATIGUE'], user_text: text,
+    emotions: ['ANXIETY', 'CHAOS', 'GUILT', 'FATIGUE'], user_text: text, context_text: context,
   } });
   assert.equal(response.statusCode, 200);
   assert.equal(response.json().user_text, text);
+  assert.equal(response.json().context_text, context);
   let result = await db.query('SELECT emotion::text[] AS emotion, user_text FROM session_states WHERE session_id = $1', [id]);
   assert.deepEqual(result.rows[0].emotion, ['ANXIETY', 'CHAOS', 'GUILT', 'FATIGUE']);
   assert.equal(result.rows[0].user_text, text);
@@ -72,16 +74,24 @@ test('чекин сохраняется в PostgreSQL и повторный за
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.json().emotions, ['FROZEN']);
   assert.equal(response.json().user_text, '');
+  assert.equal(response.json().context_text, context);
   result = await db.query('SELECT count(*)::int AS count FROM session_states WHERE session_id = $1', [id]);
   assert.equal(result.rows[0].count, 1);
   const owner = await db.query('SELECT user_id FROM sessions WHERE id = $1', [id]);
   assert.equal(owner.rows[0].user_id, users[0]);
   const foreign = await app.inject({
-    method: 'POST', url, headers: otherHeaders, payload: { emotions: ['SHAME'] },
+    method: 'POST', url, headers: otherHeaders, payload: { emotions: ['SHAME'], context_text: null },
   });
   assert.equal(foreign.statusCode, 404);
   const unchanged = await db.query('SELECT emotion::text[] AS emotion FROM session_states WHERE session_id = $1', [id]);
   assert.deepEqual(unchanged.rows[0].emotion, ['FROZEN']);
+  const checkin = await db.query('SELECT context_text FROM sessions WHERE id = $1', [id]);
+  assert.equal(checkin.rows[0].context_text, context);
+  response = await app.inject({ method: 'POST', url, headers, payload: { emotions: ['FROZEN'], context_text: '' } });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.json().context_text, null);
+  const cleared = await db.query('SELECT context_text FROM sessions WHERE id = $1', [id]);
+  assert.equal(cleared.rows[0].context_text, null);
 });
 
 test('JSON Schema отклоняет некорректный выбор до записи в базу', async () => {

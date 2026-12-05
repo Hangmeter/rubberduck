@@ -130,8 +130,12 @@ paths:
           $ref: '#/components/responses/ServerError'
   /api/sessions/{id}/state:
     post:
-      summary: Сохранить выбранные состояния
-      description: Повторный запрос заменяет состояния и текст сессии и обновляет updated_at.
+      summary: Сохранить выбранные состояния и необязательный контекст
+      description: >
+        Маркеры и контекст сохраняются атомарно. Повторный запрос заменяет
+        состояния и user_text и обновляет updated_at. Если context_text
+        отсутствует, прежний контекст сохраняется. null, пустая строка или
+        строка только из пробельных символов очищают контекст.
       security:
         - SessionCookie: []
       parameters:
@@ -156,17 +160,22 @@ paths:
                   type: string
                   maxLength: 1000
                   default: ''
+                context_text:
+                  type: string
+                  nullable: true
+                  maxLength: 4000
+                  pattern: '^[^\u0000]*$'
             example:
               emotions: [ANXIETY, CHAOS]
-              user_text: ''
+              context_text: Трудно начать, мысли разбегаются.
       responses:
         '200':
-          description: Состояния сохранены
+          description: Чекин сохранён
           content:
             application/json:
               schema:
                 type: object
-                required: [session_id, emotions, user_text]
+                required: [session_id, emotions, user_text, context_text]
                 properties:
                   session_id:
                     type: integer
@@ -174,6 +183,9 @@ paths:
                     $ref: '#/components/schemas/Emotions'
                   user_text:
                     type: string
+                  context_text:
+                    type: string
+                    nullable: true
         '400':
           description: Некорректный id, массив состояний или текст
           content:

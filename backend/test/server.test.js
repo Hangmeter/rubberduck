@@ -82,11 +82,12 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
   test('сохранение состояний передаёт данные SQL-параметрами', async () => {
     // Текст с SQL-символами остаётся параметром и не попадает в строку запроса.
     const userText = "Тревожно; '); DROP TABLE sessions; --";
-    const saved = { session_id: 7, emotions: ['ANXIETY', 'CHAOS'], user_text: userText };
+    const context = "Мысли скачут.\nТрудно начать задачу с названием 'Черновик'.";
+    const saved = { session_id: 7, emotions: ['ANXIETY', 'CHAOS'], user_text: userText, context_text: context };
     authenticatedQuery(() => ({ rows: [saved] }));
     const response = await fastify.inject({
       method: 'POST', url: '/api/sessions/7/state', headers,
-      payload: { emotions: ['ANXIETY', 'CHAOS'], user_text: userText },
+      payload: { emotions: ['ANXIETY', 'CHAOS'], user_text: userText, context_text: context },
     });
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), saved);
@@ -94,9 +95,34 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     const [sql, params] = query.mock.calls[1].arguments;
     assert.equal(typeof sql, 'string');
     assert.match(sql, /INSERT INTO session_states/);
-    assert.match(sql, /SELECT id, \$2::emotion_type\[\], \$3 FROM sessions WHERE id = \$1 AND user_id = \$4/);
-    assert.deepEqual(params, [7, ['ANXIETY', 'CHAOS'], userText, user.id]);
+    assert.match(sql, /WHERE id = \$1 AND user_id = \$4/);
+    assert.match(sql, /SELECT id, \$2::emotion_type\[\], \$3 FROM checkin/);
+    assert.deepEqual(params, [7, ['ANXIETY', 'CHAOS'], userText, user.id, context, true]);
     assert.equal(sql.includes(userText), false);
+    assert.equal(sql.includes(context), false);
+  });
+
+  test('пропуск шага сохраняет маркеры с пустым контекстом', async () => {
+    const saved = { session_id: 7, emotions: ['FROZEN'], user_text: '', context_text: null };
+    authenticatedQuery(() => ({ rows: [saved] }));
+    const response = await fastify.inject({
+      method: 'POST', url: '/api/sessions/7/state', headers,
+      payload: { emotions: ['FROZEN'], context_text: '  \n' },
+    });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), saved);
+    assert.deepEqual(query.mock.calls[1].arguments[1], [7, ['FROZEN'], '', user.id, null, true]);
+  });
+
+  test('слишком длинный контекст и значения другого типа отклоняются без записи в БД', async () => {
+    for (const context_text of ['я'.repeat(4001), 42, false, {}, ['текст'], 'текст\0']) {
+      const response = await fastify.inject({
+        method: 'POST', url: '/api/sessions/7/state', headers,
+        payload: { emotions: ['FROZEN'], context_text },
+      });
+      assert.equal(response.statusCode, 400);
+    }
+    assert.equal(query.mock.callCount(), 0);
   });
 
   test('неправильный выбор отклоняется до вызова query', async () => {
