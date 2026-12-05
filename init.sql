@@ -36,11 +36,9 @@ CREATE TABLE sessions (
     id SERIAL PRIMARY KEY,
     user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
-    context_text TEXT NULL
+    context_text TEXT NULL,
+    ai_response TEXT NULL
 );
-
-ALTER TABLE sessions ADD COLUMN IF NOT EXISTS context_text TEXT NULL;
-ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ai_response TEXT NULL;
 
 CREATE INDEX idx_sessions_user ON sessions(user_id);
 

@@ -15,11 +15,11 @@ assignees: []
 - 
 
 ## Затрагиваемые компоненты (отметьте нужное)
-- [ ] Бэкенд (`server.js`)
-- [ ] База данных (`init.sql` + синхронное обновление `doc/db_schema.md`)
+- [ ] Бэкенд (`backend/server.js`)
+- [ ] База данных (`init.sql` — обновить `CREATE TABLE` + новый файл в `migrations/` + `doc/db_schema.md`)
 - [ ] Спецификация API (`doc/api/openapi.yaml`)
-- [ ] Фронтенд (`index.html` / статика, строго в Tone of Voice Aikiduck)
-- [ ] Юнит-тесты (`test/server.test.js`)
+- [ ] Фронтенд (`backend/public/index.html` — статика HTML/CSS/Vanilla JS, строго в Tone of Voice Aikiduck)
+- [ ] Юнит-тесты (`backend/test/server.test.js`)
 
 ## Критерии приемки (Definition of Done)
 - [ ] Код строго соответствует техническому регламенту `CODING_GUIDELINES.md`
