@@ -73,6 +73,37 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     assert.equal(query.mock.callCount(), 0);
   });
 
+  test('GET /api/sessions возвращает историю только авторизованного пользователя', async () => {
+    const entries = [{
+      id: 7,
+      created_at: new Date('2026-12-05T19:00:00Z'),
+      updated_at: new Date('2026-12-05T19:15:00Z'),
+      emotions: ['ANXIETY', 'CHAOS'],
+      context_text: 'Пока трудно начать.',
+      ai_response: null,
+    }];
+    authenticatedQuery(() => ({ rows: entries }));
+    const response = await fastify.inject({ method: 'GET', url: '/api/sessions?user_id=99', headers });
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.headers['cache-control'], 'no-store');
+    assert.deepEqual(response.json(), [{
+      ...entries[0], created_at: '2026-12-05T19:00:00.000Z', updated_at: '2026-12-05T19:15:00.000Z',
+    }]);
+    assert.equal(query.mock.callCount(), 2);
+    const [sql, params] = query.mock.calls[1].arguments;
+    assert.match(sql, /JOIN session_states AS ss ON ss.session_id = s.id/);
+    assert.match(sql, /WHERE s.user_id = \$1/);
+    assert.match(sql, /ORDER BY COALESCE\(ss.updated_at, s.created_at\) DESC, s.id DESC/);
+    assert.match(sql, /LIMIT 50/);
+    assert.deepEqual(params, [user.id]);
+  });
+
+  test('GET /api/sessions без входа возвращает 401 без чтения истории', async () => {
+    const response = await fastify.inject({ method: 'GET', url: '/api/sessions' });
+    assert.equal(response.statusCode, 401);
+    assert.equal(query.mock.callCount(), 0);
+  });
+
   test('POST /api/sessions возвращает id созданного чекина', async () => {
     authenticatedQuery(() => ({ rows: [{ id: 7 }] }));
     const response = await fastify.inject({ method: 'POST', url: '/api/sessions', headers });
