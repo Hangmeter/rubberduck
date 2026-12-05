@@ -14,8 +14,22 @@ const supportButton = document.querySelector('#support-button');
 const supportStatus = document.querySelector('#support-status');
 const supportAnswer = document.querySelector('#support-answer');
 const backButton = document.querySelector('#back-button');
+const welcomeScreen = document.querySelector('#welcome-screen');
 const stateScreen = document.querySelector('#state-screen');
 const contextScreen = document.querySelector('#context-screen');
+const savedScreen = document.querySelector('#saved-screen');
+const historyScreen = document.querySelector('#history-screen');
+const screens = [welcomeScreen, stateScreen, contextScreen, savedScreen, historyScreen];
+const historyButton = document.querySelector('#history-button');
+const historyStatus = document.querySelector('#history-status');
+const historyEntries = document.querySelector('#history-entries');
+const historyTable = historyEntries.closest('table');
+const historyStart = document.querySelector('#history-start');
+const historyRetry = document.querySelector('#history-retry');
+const checkinDialog = document.querySelector('#checkin-dialog');
+const stateLabels = new Map(states);
+const dateFormatter = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short' });
+const timeFormatter = new Intl.DateTimeFormat('ru-RU', { timeStyle: 'short' });
 const options = document.querySelector('#emotion-options');
 const error = document.querySelector('#request-error');
 const login = document.querySelector('#google-login');
@@ -25,6 +39,8 @@ const logoutButton = document.querySelector('#logout-button');
 let profile = null;
 let sessionId;
 let saving = false;
+let draftScreen = null;
+let historyRequest;
 
 function showError(message) {
   error.textContent = message;
@@ -34,21 +50,30 @@ function showError(message) {
 function showProfile(user) {
   profile = user;
   login.hidden = loginHint.hidden = Boolean(user);
-  logoutButton.hidden = accountName.hidden = !user;
+  historyButton.hidden = logoutButton.hidden = accountName.hidden = !user;
   accountName.textContent = user ? `Вы вошли как ${user.name || user.email}` : '';
   startButton.disabled = !user;
 }
 
+function showScreen(screen, focus = screen.querySelector('h1')) {
+  if (screen !== historyScreen) {
+    historyRequest?.abort();
+    historyRequest = undefined;
+    if (checkinDialog.open) checkinDialog.close();
+    historyEntries.replaceChildren();
+  }
+  for (const item of screens) item.hidden = item !== screen;
+  focus.focus();
+}
+
 function resetCheckin() {
   sessionId = undefined;
+  draftScreen = null;
   form.reset();
   contextForm.reset();
   supportAnswer.textContent = '';
   updateSelection();
-  document.querySelector('#welcome-screen').hidden = false;
-  stateScreen.hidden = true;
-  contextScreen.hidden = true;
-  document.querySelector('#saved-screen').hidden = true;
+  showScreen(welcomeScreen, startButton);
 }
 
 async function loadProfile() {
@@ -104,15 +129,102 @@ function handleCheckinError(err, message) {
   if (err.status === 401) {
     showProfile(null);
     resetCheckin();
-    showError('Время входа истекло. Войдите через Google, чтобы начать чекин.');
+    showError('Время входа истекло. Войдите через Google, чтобы продолжить.');
     login.focus();
     return;
   }
   showError(message);
 }
 
+function historyRow(checkin) {
+  const timestamp = checkin.updated_at ?? checkin.created_at;
+  const moment = timestamp ? new Date(timestamp) : null;
+  const date = moment ? dateFormatter.format(moment) : '—';
+  const time = moment ? timeFormatter.format(moment) : '—';
+  const labels = checkin.emotions.map(emotion => stateLabels.get(emotion) ?? emotion).join(', ');
+  const row = document.createElement('tr');
+  for (const value of [date, time]) {
+    const cell = row.insertCell();
+    if (timestamp) {
+      const timeElement = document.createElement('time');
+      timeElement.dateTime = timestamp;
+      timeElement.textContent = value;
+      cell.append(timeElement);
+    } else {
+      cell.textContent = value;
+    }
+  }
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'history-entry';
+  button.textContent = labels;
+  button.setAttribute('aria-label', `Открыть чекин, ${date}, ${time}. ${labels}`);
+  row.insertCell().append(button);
+  row.addEventListener('click', () => {
+    document.querySelector('#checkin-date').textContent = moment ? `${date}, ${time}` : 'Дата и время неизвестны';
+    document.querySelector('#checkin-emotions').textContent = labels;
+    document.querySelector('#checkin-context').textContent = checkin.context_text ?? 'Контекст не добавлен';
+    document.querySelector('#checkin-answer').textContent = checkin.ai_response ?? 'Ответ Айки-утки для этого чекина не сохранился';
+    button.focus();
+    checkinDialog.showModal();
+  });
+  return row;
+}
+
+async function openHistory() {
+  if (!profile || logoutButton.disabled) return;
+  historyRequest?.abort();
+  const controller = new AbortController();
+  historyRequest = controller;
+  error.hidden = true;
+  historyEntries.replaceChildren();
+  historyTable.hidden = historyStart.hidden = historyRetry.hidden = true;
+  historyStatus.textContent = 'Загружаем ваши чекины…';
+  showScreen(historyScreen);
+  try {
+    const response = await fetch('/api/sessions', { signal: controller.signal });
+    if (!response.ok) throw Object.assign(new Error('history unavailable'), { status: response.status });
+    const checkins = await response.json();
+    if (historyRequest !== controller) return;
+    historyEntries.replaceChildren(...checkins.map(historyRow));
+    historyTable.hidden = !checkins.length;
+    historyStart.hidden = Boolean(checkins.length);
+    historyStatus.textContent = checkins.length
+      ? ''
+      : 'Здесь пока пусто. Ваш первый чекин появится после того, как вы прислушаетесь к себе.';
+  } catch (err) {
+    if (historyRequest !== controller) return;
+    if (err.status === 401) {
+      handleCheckinError(err);
+      return;
+    }
+    historyStatus.textContent = 'Не получилось загрузить историю. Можно попробовать ещё раз.';
+    historyRetry.hidden = false;
+  } finally {
+    if (historyRequest === controller) historyRequest = undefined;
+  }
+}
+
+historyButton.addEventListener('click', openHistory);
+historyRetry.addEventListener('click', openHistory);
+document.querySelector('#history-home').addEventListener('click', () => {
+  showScreen(welcomeScreen, startButton);
+});
+historyStart.addEventListener('click', () => {
+  showScreen(welcomeScreen, startButton);
+  startButton.click();
+});
+checkinDialog.addEventListener('click', event => {
+  if (event.target === checkinDialog) checkinDialog.close();
+});
+checkinDialog.addEventListener('close', () => {
+  if (!checkinDialog.open) {
+    for (const field of checkinDialog.querySelectorAll('dd')) field.textContent = '';
+  }
+});
+
 logoutButton.addEventListener('click', async () => {
-  logoutButton.disabled = startButton.disabled = nextButton.disabled = supportButton.disabled = true;
+  historyButton.disabled = logoutButton.disabled = startButton.disabled = nextButton.disabled = supportButton.disabled = true;
   error.hidden = true;
   try {
     await post('/api/auth/logout', {});
@@ -122,7 +234,7 @@ logoutButton.addEventListener('click', async () => {
   } catch {
     showError('Не получилось выйти. Можно попробовать ещё раз.');
   } finally {
-    logoutButton.disabled = false;
+    historyButton.disabled = logoutButton.disabled = false;
     supportButton.disabled = false;
     startButton.disabled = !profile;
     updateSelection();
@@ -131,19 +243,22 @@ logoutButton.addEventListener('click', async () => {
 
 startButton.addEventListener('click', async () => {
   if (!profile) return;
-  startButton.disabled = logoutButton.disabled = true;
   error.hidden = true;
+  if (draftScreen) {
+    showScreen(draftScreen);
+    return;
+  }
+  startButton.disabled = logoutButton.disabled = historyButton.disabled = true;
   try {
     const session = await post('/api/sessions', {});
     sessionId = session.id;
-    document.querySelector('#welcome-screen').hidden = true;
-    stateScreen.hidden = false;
-    document.querySelector('#state-title').focus();
+    draftScreen = stateScreen;
+    showScreen(draftScreen);
   } catch (err) {
     handleCheckinError(err, 'Не получилось начать чекин. Можно попробовать ещё раз.');
   } finally {
     startButton.disabled = !profile;
-    logoutButton.disabled = false;
+    logoutButton.disabled = historyButton.disabled = false;
   }
 });
 
@@ -151,17 +266,15 @@ form.addEventListener('submit', (event) => {
   event.preventDefault();
   if (!profile || logoutButton.disabled || nextButton.disabled) return;
   error.hidden = true;
-  stateScreen.hidden = true;
-  contextScreen.hidden = false;
-  document.querySelector('#context-title').focus();
+  draftScreen = contextScreen;
+  showScreen(draftScreen);
 });
 
 backButton.addEventListener('click', () => {
   if (logoutButton.disabled) return;
   error.hidden = true;
-  contextScreen.hidden = true;
-  stateScreen.hidden = false;
-  document.querySelector('#state-title').focus();
+  draftScreen = stateScreen;
+  showScreen(draftScreen);
 });
 
 document.querySelector('#home-button').addEventListener('click', () => {
@@ -174,7 +287,7 @@ contextForm.addEventListener('submit', async (event) => {
   const emotions = [...options.querySelectorAll(':checked')].map(input => input.value);
   if (!profile || logoutButton.disabled || saving || emotions.length < 1 || emotions.length > 4) return;
   saving = true;
-  logoutButton.disabled = supportButton.disabled = backButton.disabled = true;
+  historyButton.disabled = logoutButton.disabled = supportButton.disabled = backButton.disabled = true;
   contextInput.readOnly = true;
   supportStatus.textContent = 'Айки-утка прислушивается к вашему состоянию…';
   updateSelection();
@@ -182,16 +295,16 @@ contextForm.addEventListener('submit', async (event) => {
   try {
     const checkin = await post(`/api/sessions/${sessionId}/state`, { emotions, context_text: contextInput.value });
     supportAnswer.textContent = checkin.ai_response ?? checkin.support_message;
+    draftScreen = null;
+    form.reset();
     contextForm.reset();
-    contextScreen.hidden = true;
-    document.querySelector('#saved-screen').hidden = false;
-    document.querySelector('#saved-title').focus();
+    showScreen(savedScreen);
   } catch (err) {
     handleCheckinError(err, 'Не получилось сохранить чекин. Ваш текст и выбор здесь. Можно попробовать ещё раз.');
   } finally {
     saving = false;
     supportStatus.textContent = '';
-    logoutButton.disabled = supportButton.disabled = backButton.disabled = false;
+    historyButton.disabled = logoutButton.disabled = supportButton.disabled = backButton.disabled = false;
     contextInput.readOnly = false;
     updateSelection();
   }

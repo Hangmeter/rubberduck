@@ -105,6 +105,33 @@ paths:
         '500':
           $ref: '#/components/responses/ServerError'
   /api/sessions:
+    get:
+      summary: Получить историю чекинов текущего пользователя
+      description: >
+        До 50 собственных чекинов с сохранёнными состояниями. Сначала
+        возвращаются самые свежие по updated_at или created_at, затем по
+        убыванию id при одинаковом времени. Если чекинов нет, возвращается [].
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: История чекинов
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                example: no-store
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 50
+                items:
+                  $ref: '#/components/schemas/CheckinHistoryEntry'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
     post:
       summary: Создать сессию чекина
       security:
@@ -222,6 +249,28 @@ components:
       name: __Host-aikiduck-session
       description: Cookie сессии на 7 дней с атрибутами Secure, HttpOnly и SameSite=Lax.
   schemas:
+    CheckinHistoryEntry:
+      type: object
+      required: [id, created_at, updated_at, emotions, context_text, ai_response]
+      properties:
+        id:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+          nullable: true
+        updated_at:
+          type: string
+          format: date-time
+          nullable: true
+        emotions:
+          $ref: '#/components/schemas/Emotions'
+        context_text:
+          type: string
+          nullable: true
+        ai_response:
+          type: string
+          nullable: true
     Profile:
       type: object
       required: [id, email, name, avatar_url]

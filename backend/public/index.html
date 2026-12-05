@@ -25,6 +25,20 @@
         .account-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; padding: 14px 20px; }
         #account-name { overflow-wrap: anywhere; }
         .account-action { color: #2b6cb0; background: #fff; border: 1px solid #3182ce; border-radius: 8px; padding: 8px 12px; font: inherit; cursor: pointer; }
+        .history-table { width: 100%; border-collapse: collapse; text-align: left; }
+        .history-table th, .history-table td { padding: 8px; border-bottom: 1px solid #cbd5e0; vertical-align: top; }
+        .history-table time { white-space: nowrap; }
+        .history-table tbody tr { cursor: pointer; }
+        .history-table tbody tr:hover { background: #f8fafc; }
+        .history-entry { border: 0; background: none; color: #2b6cb0; font: inherit; text-align: left; text-decoration: underline; overflow-wrap: anywhere; cursor: pointer; }
+        .history-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+        #history-status:empty { position: absolute; }
+        .checkin-dialog { width: min(640px, calc(100% - 32px)); max-height: calc(100% - 32px); margin: auto; border: 1px solid #cbd5e0; border-radius: 16px; color: #2d3748; }
+        .checkin-dialog::backdrop { background: rgb(26 32 44 / 55%); }
+        .checkin-dialog article { display: grid; gap: 16px; padding: 20px; }
+        .checkin-dialog dd { white-space: pre-wrap; overflow-wrap: anywhere; }
+        .checkin-dialog dt { font-weight: 600; }
+        .checkin-dialog dd + dt { margin-top: 12px; }
         /* Базовые стили */
         * {
             box-sizing: border-box;
@@ -249,6 +263,7 @@
     <header class="account-bar" aria-label="Аккаунт">
         <a id="google-login" class="account-action" href="/api/auth/google" hidden>Войти через Google</a>
         <p id="account-name" role="status" hidden></p>
+        <button id="history-button" class="account-action" type="button" hidden>История чекинов</button>
         <button id="logout-button" class="account-action" type="button" hidden>Выйти</button>
     </header>
     <div id="welcome-screen">
@@ -338,6 +353,43 @@
         </article>
         <button id="home-button" class="account-action" type="button">На главный экран</button>
     </section>
+    <section id="history-screen" class="content-section" hidden aria-labelledby="history-title">
+        <h1 id="history-title" tabindex="-1">История чекинов</h1>
+        <p id="history-status" role="status"></p>
+        <table class="history-table" aria-labelledby="history-title" hidden>
+            <thead>
+                <tr>
+                    <th scope="col">Дата</th>
+                    <th scope="col">Время</th>
+                    <th scope="col">Состояния</th>
+                </tr>
+            </thead>
+            <tbody id="history-entries"></tbody>
+        </table>
+        <div class="history-actions">
+            <button id="history-start" class="account-action" type="button" hidden>К чекину</button>
+            <button id="history-retry" class="account-action" type="button" hidden>Попробовать ещё раз</button>
+            <button id="history-home" class="account-action" type="button">На главный экран</button>
+        </div>
+    </section>
+    <dialog id="checkin-dialog" class="checkin-dialog" aria-labelledby="checkin-title">
+        <article>
+            <h2 id="checkin-title">Детали чекина</h2>
+            <dl>
+                <dt>Дата и время</dt>
+                <dd id="checkin-date"></dd>
+                <dt>Выбранные состояния</dt>
+                <dd id="checkin-emotions"></dd>
+                <dt>Ваш контекст</dt>
+                <dd id="checkin-context"></dd>
+                <dt>Ответ Айки-утки</dt>
+                <dd id="checkin-answer"></dd>
+            </dl>
+            <form method="dialog">
+                <button class="account-action" type="submit" autofocus>Закрыть</button>
+            </form>
+        </article>
+    </dialog>
     <p id="request-error" class="request-error" role="alert" hidden></p>
     </main>
     <script src="/app.js" defer></script>

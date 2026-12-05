@@ -238,6 +238,20 @@ async function generateSupport(emotions, context, log) {
   return null;
 }
 
+fastify.get('/api/sessions', { preHandler: requireUser }, async request => {
+  // В историю попадают только принадлежащие пользователю чекины с сохранёнными состояниями.
+  const { rows } = await pool.query(`
+    SELECT s.id, s.created_at, ss.updated_at, ss.emotion::text[] AS emotions,
+           s.context_text, s.ai_response
+    FROM sessions AS s
+    JOIN session_states AS ss ON ss.session_id = s.id
+    WHERE s.user_id = $1
+    ORDER BY COALESCE(ss.updated_at, s.created_at) DESC, s.id DESC
+    LIMIT 50
+  `, [request.user.id]);
+  return rows;
+});
+
 fastify.post('/api/sessions', { preHandler: requireUser }, async (request, reply) => {
   const { rows } = await pool.query('INSERT INTO sessions (user_id) VALUES ($1) RETURNING id', [request.user.id]);
   return reply.code(201).send(rows[0]);
