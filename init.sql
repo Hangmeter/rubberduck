@@ -40,6 +40,7 @@ CREATE TABLE sessions (
 );
 
 ALTER TABLE sessions ADD COLUMN IF NOT EXISTS context_text TEXT NULL;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ai_response TEXT NULL;
 
 CREATE INDEX idx_sessions_user ON sessions(user_id);
 

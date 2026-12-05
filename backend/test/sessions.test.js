@@ -3,6 +3,7 @@ const { randomUUID } = require('node:crypto');
 const assert = require('node:assert/strict');
 const { Pool } = require('pg');
 if (!process.env.DATABASE_URL) throw new Error('Укажите DATABASE_URL отдельной тестовой базы');
+delete process.env.DEEPSEEK_API_KEY;
 Object.assign(process.env, {
   GOOGLE_CLIENT_ID: 'integration-client',
   GOOGLE_CLIENT_SECRET: 'integration-client-secret',
@@ -92,6 +93,47 @@ test('чекин сохраняется в PostgreSQL и повторный за
   assert.equal(response.json().context_text, null);
   const cleared = await db.query('SELECT context_text FROM sessions WHERE id = $1', [id]);
   assert.equal(cleared.rows[0].context_text, null);
+});
+
+test('ответ запоздавшего запроса не перезаписывает ответ на новый контекст', async t => {
+  process.env.DEEPSEEK_API_KEY = 'test-key';
+  t.after(() => delete process.env.DEEPSEEK_API_KEY);
+  const created = await app.inject({ method: 'POST', url: '/api/sessions', headers });
+  assert.equal(created.statusCode, 201);
+  const { id } = created.json();
+  ids.push(id);
+
+  let providerStarted;
+  let finishEarlier;
+  const earlierStarted = new Promise(resolve => { providerStarted = resolve; });
+  const earlierResponse = new Promise(resolve => { finishEarlier = resolve; });
+  t.mock.method(globalThis, 'fetch', async (_, options) => {
+    const { messages } = JSON.parse(options.body);
+    const { context_text } = JSON.parse(messages[1].content);
+    if (context_text === 'Первый вариант') {
+      providerStarted();
+      return earlierResponse;
+    }
+    return Response.json({ choices: [{ message: { content: 'Ответ на новый контекст' } }] });
+  });
+  const save = context_text => app.inject({
+    method: 'POST', url: `/api/sessions/${id}/state`, headers,
+    payload: { emotions: ['ANXIETY'], context_text },
+  });
+  const earlier = save('Первый вариант');
+  try {
+    // Продолжаем только когда первый запрос сохранился и ожидает провайдера.
+    await Promise.race([earlierStarted, earlier.then(() => assert.fail('DeepSeek не вызван'))]);
+    const newer = await save('Новый вариант');
+    assert.equal(newer.statusCode, 200);
+    assert.equal(newer.json().ai_response, 'Ответ на новый контекст');
+  } finally {
+    finishEarlier(Response.json({ choices: [{ message: { content: 'Старый ответ' } }] }));
+    await earlier;
+  }
+  assert.equal((await earlier).json().ai_response, null);
+  const { rows } = await db.query('SELECT context_text, ai_response FROM sessions WHERE id = $1', [id]);
+  assert.deepEqual(rows[0], { context_text: 'Новый вариант', ai_response: 'Ответ на новый контекст' });
 });
 
 test('JSON Schema отклоняет некорректный выбор до записи в базу', async () => {

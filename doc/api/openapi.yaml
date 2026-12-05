@@ -130,12 +130,15 @@ paths:
           $ref: '#/components/responses/ServerError'
   /api/sessions/{id}/state:
     post:
-      summary: Сохранить выбранные состояния и необязательный контекст
+      summary: Сохранить чекин и получить поддержку
       description: >
         Маркеры и контекст сохраняются атомарно. Повторный запрос заменяет
         состояния и user_text и обновляет updated_at. Если context_text
         отсутствует, прежний контекст сохраняется. null, пустая строка или
         строка только из пробельных символов очищают контекст.
+        После записи DeepSeek получает маркеры и непустой контекст текущего
+        запроса. При недоступности генерации чекин сохраняется, а ответ
+        содержит ai_response со значением null и резервное support_message.
       security:
         - SessionCookie: []
       parameters:
@@ -175,7 +178,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [session_id, emotions, user_text, context_text]
+                required: [session_id, emotions, user_text, context_text, ai_response]
                 properties:
                   session_id:
                     type: integer
@@ -186,6 +189,13 @@ paths:
                   context_text:
                     type: string
                     nullable: true
+                  ai_response:
+                    type: string
+                    nullable: true
+                    description: Сохранённый ответ Айки-утки. При отсутствии ответа возвращается null.
+                  support_message:
+                    type: string
+                    description: Резервное сообщение. Присутствует, когда ai_response равен null.
         '400':
           description: Некорректный id, массив состояний или текст
           content:
