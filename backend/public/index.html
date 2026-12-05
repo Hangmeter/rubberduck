@@ -16,6 +16,9 @@
         .cta-button:disabled { opacity: .55; cursor: default; transform: none; }
         #selection-count { margin-bottom: 16px; }
         .request-error { color: #9b2c2c; padding: 0 24px 24px; }
+        .context-form { display: grid; gap: 12px; }
+        .context-form textarea { width: 100%; min-height: 12rem; resize: vertical; padding: 12px; border: 1px solid #718096; border-radius: 12px; color: inherit; font: inherit; }
+        .context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
         .account-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; padding: 14px 20px; }
         #account-name { overflow-wrap: anywhere; }
         .account-action { color: #2b6cb0; background: #fff; border: 1px solid #3182ce; border-radius: 8px; padding: 8px 12px; font: inherit; cursor: pointer; }
@@ -311,9 +314,20 @@
             <button id="next-button" class="cta-button" type="submit" disabled>Далее</button>
         </form>
     </section>
+    <section id="context-screen" class="content-section" hidden aria-labelledby="context-title">
+        <h1 id="context-title" tabindex="-1">Хочется рассказать немного больше?</h1>
+        <form id="context-form" class="context-form">
+            <label for="context-text">Что сейчас даётся трудно? (необязательно)</label>
+            <textarea id="context-text" name="context_text" maxlength="4000" placeholder="Опишите, что с вами происходит, в чём трудность. Вы можете пропустить этот шаг, но если напишете, я смогу помочь вам более содержательно и точно"></textarea>
+            <div class="context-actions">
+                <button id="support-button" class="cta-button" type="submit">Получить поддержку</button>
+                <button id="back-button" class="account-action" type="button">Назад</button>
+            </div>
+        </form>
+    </section>
     <section id="saved-screen" class="content-section" hidden aria-labelledby="saved-title">
-        <h1 id="saved-title" tabindex="-1">Состояния сохранены</h1>
-        <p>Спасибо, что заметили, как вы сейчас. Можно немного побыть с этим.</p>
+        <h1 id="saved-title" tabindex="-1">Чекин сохранён</h1>
+        <p>Спасибо, что прислушались к себе. Ответы Айки-утки пока недоступны.</p>
     </section>
     <p id="request-error" class="request-error" role="alert" hidden></p>
     </main>

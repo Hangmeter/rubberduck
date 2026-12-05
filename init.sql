@@ -38,6 +38,8 @@ CREATE TABLE sessions (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS context_text TEXT NULL;
+
 CREATE INDEX idx_sessions_user ON sessions(user_id);
 
 -- 3. Шаг 1: Фиксация состояния (Связь 1-к-1 с сессией)

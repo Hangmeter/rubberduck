@@ -8,6 +8,12 @@ const states = [
 const startButton = document.querySelector('#start-button');
 const nextButton = document.querySelector('#next-button');
 const form = document.querySelector('#state-form');
+const contextForm = document.querySelector('#context-form');
+const contextInput = document.querySelector('#context-text');
+const supportButton = document.querySelector('#support-button');
+const backButton = document.querySelector('#back-button');
+const stateScreen = document.querySelector('#state-screen');
+const contextScreen = document.querySelector('#context-screen');
 const options = document.querySelector('#emotion-options');
 const error = document.querySelector('#request-error');
 const login = document.querySelector('#google-login');
@@ -34,9 +40,11 @@ function showProfile(user) {
 function resetCheckin() {
   sessionId = undefined;
   form.reset();
+  contextForm.reset();
   updateSelection();
   document.querySelector('#welcome-screen').hidden = false;
-  document.querySelector('#state-screen').hidden = true;
+  stateScreen.hidden = true;
+  contextScreen.hidden = true;
   document.querySelector('#saved-screen').hidden = true;
 }
 
@@ -101,7 +109,7 @@ function handleCheckinError(err, message) {
 }
 
 logoutButton.addEventListener('click', async () => {
-  logoutButton.disabled = startButton.disabled = nextButton.disabled = true;
+  logoutButton.disabled = startButton.disabled = nextButton.disabled = supportButton.disabled = true;
   error.hidden = true;
   try {
     await post('/api/auth/logout', {});
@@ -112,6 +120,7 @@ logoutButton.addEventListener('click', async () => {
     showError('Не получилось выйти. Можно попробовать ещё раз.');
   } finally {
     logoutButton.disabled = false;
+    supportButton.disabled = false;
     startButton.disabled = !profile;
     updateSelection();
   }
@@ -125,7 +134,7 @@ startButton.addEventListener('click', async () => {
     const session = await post('/api/sessions', {});
     sessionId = session.id;
     document.querySelector('#welcome-screen').hidden = true;
-    document.querySelector('#state-screen').hidden = false;
+    stateScreen.hidden = false;
     document.querySelector('#state-title').focus();
   } catch (err) {
     handleCheckinError(err, 'Не получилось начать чекин. Можно попробовать ещё раз.');
@@ -135,24 +144,44 @@ startButton.addEventListener('click', async () => {
   }
 });
 
-form.addEventListener('submit', async (event) => {
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!profile || logoutButton.disabled || nextButton.disabled) return;
+  error.hidden = true;
+  stateScreen.hidden = true;
+  contextScreen.hidden = false;
+  document.querySelector('#context-title').focus();
+});
+
+backButton.addEventListener('click', () => {
+  if (logoutButton.disabled) return;
+  error.hidden = true;
+  contextScreen.hidden = true;
+  stateScreen.hidden = false;
+  document.querySelector('#state-title').focus();
+});
+
+contextForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const emotions = [...options.querySelectorAll(':checked')].map(input => input.value);
   if (!profile || logoutButton.disabled || saving || emotions.length < 1 || emotions.length > 4) return;
   saving = true;
-  logoutButton.disabled = true;
+  logoutButton.disabled = supportButton.disabled = backButton.disabled = true;
+  contextInput.readOnly = true;
   updateSelection();
   error.hidden = true;
   try {
-    await post(`/api/sessions/${sessionId}/state`, { emotions, user_text: '' });
-    document.querySelector('#state-screen').hidden = true;
+    await post(`/api/sessions/${sessionId}/state`, { emotions, context_text: contextInput.value });
+    contextForm.reset();
+    contextScreen.hidden = true;
     document.querySelector('#saved-screen').hidden = false;
     document.querySelector('#saved-title').focus();
   } catch (err) {
-    handleCheckinError(err, 'Не получилось сохранить состояния. Ваш выбор остался здесь — можно повторить.');
+    handleCheckinError(err, 'Не получилось сохранить чекин. Ваш текст и выбор здесь. Можно попробовать ещё раз.');
   } finally {
     saving = false;
-    logoutButton.disabled = false;
+    logoutButton.disabled = supportButton.disabled = backButton.disabled = false;
+    contextInput.readOnly = false;
     updateSelection();
   }
 });
