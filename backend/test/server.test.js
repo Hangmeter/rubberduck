@@ -1,6 +1,8 @@
 const { describe, test, mock, beforeEach, afterEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash, createHmac } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 
 Object.assign(process.env, {
   GOOGLE_CLIENT_ID: 'test-client',
@@ -70,6 +72,33 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     const response = await fastify.inject({ method: 'GET', url: '/api/health' });
     assert.equal(response.statusCode, 200);
     assert.deepEqual(response.json(), { status: 'OK', message: 'Aikiduck backend is running' });
+    assert.equal(query.mock.callCount(), 0);
+  });
+
+  test('русский словарь содержит все ключи разметки и названия состояний', async () => {
+    const publicDir = join(__dirname, '..', 'public');
+    const html = readFileSync(join(publicDir, 'index.html'), 'utf8');
+    const locale = JSON.parse(readFileSync(join(publicDir, 'locales', 'ru.json'), 'utf8'));
+    const attributes = /\b(data-i18n(?:-placeholder|-aria-label|-alt)?)\s*=\s*(["'])([^"']+)\2/g;
+    const checkedAttributes = new Set();
+    for (const [, attribute, , key] of html.matchAll(attributes)) {
+      checkedAttributes.add(attribute);
+      const value = key.split('.').reduce((current, part) => current?.[part], locale);
+      assert.ok(typeof value === 'string' && value.trim(), `Нет строки для ${attribute}="${key}"`);
+    }
+    assert.deepEqual([...checkedAttributes].sort(), [
+      'data-i18n', 'data-i18n-alt', 'data-i18n-aria-label', 'data-i18n-placeholder',
+    ]);
+    const states = ['ANXIETY', 'GUILT', 'SHAME', 'FATIGUE', 'CHAOS', 'AVERSION',
+      'APATHY', 'IRRITATION', 'FROZEN', 'PERFECTIONISM'];
+    for (const state of states) {
+      const label = locale.states[state];
+      assert.ok(typeof label === 'string' && label.trim(), `Нет названия для ${state}`);
+    }
+    const response = await fastify.inject({ method: 'GET', url: '/locales/ru.json' });
+    assert.equal(response.statusCode, 200);
+    assert.match(response.headers['content-type'], /^application\/json\b/);
+    assert.deepEqual(response.json(), locale);
     assert.equal(query.mock.callCount(), 0);
   });
 
