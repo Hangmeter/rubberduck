@@ -25,5 +25,5 @@ assignees: []
 - [ ] Код строго соответствует техническому регламенту `CODING_GUIDELINES.md`
 - [ ] Все новые/измененные эндпоинты покрыты тестами в `test/server.test.js`, команда `npm test` проходит без ошибок
 - [ ] При изменении `init.sql` выполнена проверка через `bash /workspace/rubberduck-setup/start.sh`
-- [ ] Документация (`doc/api/openapi.yaml`, `doc/db_schema.md`) обновлена атомарно в этом же PR
+- [ ] Документация (`doc/api/openapi.yaml`, `doc/db_schema.md`, `doc/STATUS.md`) обновлена атомарно в этом же PR
 - [ ] Pull Request оформлен по шаблону `.github/pull_request_template.md` с указанием `Closes #<номер_этого_issue>`
