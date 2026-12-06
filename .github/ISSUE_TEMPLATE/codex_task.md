@@ -19,6 +19,7 @@ assignees: []
 - [ ] База данных (`init.sql` — обновить `CREATE TABLE` + новый файл в `migrations/` + `doc/db_schema.md`)
 - [ ] Спецификация API (`doc/api/openapi.yaml`)
 - [ ] Фронтенд (`backend/public/index.html` — статика HTML/CSS/Vanilla JS, строго в Tone of Voice Aikiduck)
+- [ ] Фронтенд (`backend/public/` — HTML/CSS/Vanilla JS + тексты в `locales/ru.json`, строго в Tone of Voice Aikiduck)
 - [ ] Юнит-тесты (`backend/test/server.test.js`)
 
 ## Критерии приемки (Definition of Done)
@@ -26,4 +27,5 @@ assignees: []
 - [ ] Все новые/измененные эндпоинты покрыты тестами в `test/server.test.js`, команда `npm test` проходит без ошибок
 - [ ] При изменении `init.sql` выполнена проверка через `bash /workspace/rubberduck-setup/start.sh`
 - [ ] Документация (`doc/api/openapi.yaml`, `doc/db_schema.md`, `doc/STATUS.md`) обновлена атомарно в этом же PR
+- [ ] Все новые тексты интерфейса вынесены в `backend/public/locales/ru.json` (без хардкода в `app.js` и без `innerHTML`), тесты валидации ключей в `test/server.test.js` проходят
 - [ ] Pull Request оформлен по шаблону `.github/pull_request_template.md` с указанием `Closes #<номер_этого_issue>`
