@@ -1,10 +1,55 @@
-const states = [
-  ['ANXIETY', 'Тревога'], ['GUILT', 'Вина'], ['SHAME', 'Стыд'],
-  ['FATIGUE', 'Усталость / переутомление'], ['CHAOS', 'Мысли скачут'],
-  ['AVERSION', 'Не хочется заниматься этой задачей / скука'],
-  ['APATHY', 'Апатия, подавленность'], ['IRRITATION', 'Раздражение, протест'],
-  ['FROZEN', 'Оцепенение / ступор'], ['PERFECTIONISM', 'Страх сделать неидеально'],
-];
+const translationAttributes = {
+  'data-i18n': null,
+  'data-i18n-placeholder': 'placeholder',
+  'data-i18n-aria-label': 'aria-label',
+  'data-i18n-alt': 'alt',
+};
+const fallbacks = new Map();
+let translations;
+
+function forEachTranslation(root, visit) {
+  for (const [selector, attribute] of Object.entries(translationAttributes)) {
+    for (const element of root.querySelectorAll(`[${selector}]`)) {
+      visit(element, element.getAttribute(selector), attribute);
+    }
+  }
+}
+
+// Статические подписи и шаблоны динамических строк работают и без JSON.
+for (const root of [document, document.querySelector('#locale-fallback').content]) {
+  forEachTranslation(root, (element, key, attribute) => {
+    fallbacks.set(key, attribute ? element.getAttribute(attribute) : element.textContent);
+  });
+}
+
+function t(key, vars = {}) {
+  const value = key.split('.').reduce((current, part) => {
+    return current && typeof current === 'object' && Object.hasOwn(current, part) ? current[part] : undefined;
+  }, translations);
+  const template = typeof value === 'string' && value.trim() ? value : fallbacks.get(key) ?? '';
+  return template.replace(/\{(\w+)\}/g, (token, name) => Object.hasOwn(vars, name) ? String(vars[name]) : token);
+}
+
+function applyTranslations(root = document) {
+  forEachTranslation(root, (element, key, attribute) => {
+    if (attribute) element.setAttribute(attribute, t(key));
+    else element.textContent = t(key);
+  });
+}
+
+async function loadLocalization() {
+  try {
+    const response = await fetch('/locales/ru.json', { signal: AbortSignal.timeout(3500) });
+    if (response.ok) {
+      translations = await response.json();
+      applyTranslations();
+    }
+  } catch {
+    // Сетевой сбой или невалидный JSON оставляет доступными подписи из HTML.
+  }
+}
+
+const maxStates = 4;
 const startButton = document.querySelector('#start-button');
 const nextButton = document.querySelector('#next-button');
 const form = document.querySelector('#state-form');
@@ -27,7 +72,6 @@ const historyTable = historyEntries.closest('table');
 const historyStart = document.querySelector('#history-start');
 const historyRetry = document.querySelector('#history-retry');
 const checkinDialog = document.querySelector('#checkin-dialog');
-const stateLabels = new Map(states);
 const dateFormatter = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short' });
 const timeFormatter = new Intl.DateTimeFormat('ru-RU', { timeStyle: 'short' });
 const options = document.querySelector('#emotion-options');
@@ -51,7 +95,7 @@ function showProfile(user) {
   profile = user;
   login.hidden = loginHint.hidden = Boolean(user);
   historyButton.hidden = logoutButton.hidden = accountName.hidden = !user;
-  accountName.textContent = user ? `Вы вошли как ${user.name || user.email}` : '';
+  accountName.textContent = user ? t('account.signedIn', { name: user.name || user.email }) : '';
   startButton.disabled = !user;
 }
 
@@ -87,31 +131,20 @@ async function loadProfile() {
     const response = await fetch('/api/auth/me');
     if (!response.ok && response.status !== 401) throw new Error('profile unavailable');
     showProfile(response.ok ? await response.json() : null);
-    if (failed) showError('Вход через Google не завершился. Можно попробовать ещё раз.');
+    if (failed) showError(t('errors.login'));
   } catch {
     showProfile(null);
-    showError('Не получилось проверить вход. Можно обновить страницу или войти снова.');
+    showError(t('errors.profile'));
   }
-}
-
-for (const [value, text] of states) {
-  const label = document.createElement('label');
-  label.className = 'emotion-option';
-  const input = document.createElement('input');
-  input.type = 'checkbox';
-  input.name = 'emotion';
-  input.value = value;
-  label.append(input, document.createTextNode(text));
-  options.append(label);
 }
 
 function updateSelection() {
   const count = options.querySelectorAll(':checked').length;
   for (const input of options.querySelectorAll('input')) {
-    input.disabled = saving || (count === 4 && !input.checked);
+    input.disabled = saving || (count === maxStates && !input.checked);
   }
   nextButton.disabled = saving || count === 0;
-  document.querySelector('#selection-count').textContent = `Выбрано: ${count} из 4`;
+  document.querySelector('#selection-count').textContent = t('state.counter', { count, max: maxStates });
 }
 options.addEventListener('change', updateSelection);
 
@@ -129,7 +162,7 @@ function handleCheckinError(err, message) {
   if (err.status === 401) {
     showProfile(null);
     resetCheckin();
-    showError('Время входа истекло. Войдите через Google, чтобы продолжить.');
+    showError(t('errors.expired'));
     login.focus();
     return;
   }
@@ -139,9 +172,9 @@ function handleCheckinError(err, message) {
 function historyRow(checkin) {
   const timestamp = checkin.updated_at ?? checkin.created_at;
   const moment = timestamp ? new Date(timestamp) : null;
-  const date = moment ? dateFormatter.format(moment) : '—';
-  const time = moment ? timeFormatter.format(moment) : '—';
-  const labels = checkin.emotions.map(emotion => stateLabels.get(emotion) ?? emotion).join(', ');
+  const date = moment ? dateFormatter.format(moment) : t('history.missingValue');
+  const time = moment ? timeFormatter.format(moment) : t('history.missingValue');
+  const labels = checkin.emotions.map(emotion => t(`states.${emotion}`) || emotion).join(t('history.emotionsSeparator'));
   const row = document.createElement('tr');
   for (const value of [date, time]) {
     const cell = row.insertCell();
@@ -158,13 +191,13 @@ function historyRow(checkin) {
   button.type = 'button';
   button.className = 'history-entry';
   button.textContent = labels;
-  button.setAttribute('aria-label', `Открыть чекин, ${date}, ${time}. ${labels}`);
+  button.setAttribute('aria-label', t('history.openEntry', { date, time, labels }));
   row.insertCell().append(button);
   row.addEventListener('click', () => {
-    document.querySelector('#checkin-date').textContent = moment ? `${date}, ${time}` : 'Дата и время неизвестны';
+    document.querySelector('#checkin-date').textContent = moment ? t('history.dateTime', { date, time }) : t('history.unknownDate');
     document.querySelector('#checkin-emotions').textContent = labels;
-    document.querySelector('#checkin-context').textContent = checkin.context_text ?? 'Контекст не добавлен';
-    document.querySelector('#checkin-answer').textContent = checkin.ai_response ?? 'Ответ Айки-утки для этого чекина не сохранился';
+    document.querySelector('#checkin-context').textContent = checkin.context_text ?? t('history.noContext');
+    document.querySelector('#checkin-answer').textContent = checkin.ai_response ?? t('history.noAnswer');
     button.focus();
     checkinDialog.showModal();
   });
@@ -179,7 +212,7 @@ async function openHistory() {
   error.hidden = true;
   historyEntries.replaceChildren();
   historyTable.hidden = historyStart.hidden = historyRetry.hidden = true;
-  historyStatus.textContent = 'Загружаем ваши чекины…';
+  historyStatus.textContent = t('history.loading');
   showScreen(historyScreen);
   try {
     const response = await fetch('/api/sessions', { signal: controller.signal });
@@ -189,16 +222,14 @@ async function openHistory() {
     historyEntries.replaceChildren(...checkins.map(historyRow));
     historyTable.hidden = !checkins.length;
     historyStart.hidden = Boolean(checkins.length);
-    historyStatus.textContent = checkins.length
-      ? ''
-      : 'Здесь пока пусто. Ваш первый чекин появится после того, как вы прислушаетесь к себе.';
+    historyStatus.textContent = checkins.length ? '' : t('history.empty');
   } catch (err) {
     if (historyRequest !== controller) return;
     if (err.status === 401) {
       handleCheckinError(err);
       return;
     }
-    historyStatus.textContent = 'Не получилось загрузить историю. Можно попробовать ещё раз.';
+    historyStatus.textContent = t('errors.history');
     historyRetry.hidden = false;
   } finally {
     if (historyRequest === controller) historyRequest = undefined;
@@ -232,7 +263,7 @@ logoutButton.addEventListener('click', async () => {
     resetCheckin();
     login.focus();
   } catch {
-    showError('Не получилось выйти. Можно попробовать ещё раз.');
+    showError(t('errors.logout'));
   } finally {
     historyButton.disabled = logoutButton.disabled = false;
     supportButton.disabled = false;
@@ -255,7 +286,7 @@ startButton.addEventListener('click', async () => {
     draftScreen = stateScreen;
     showScreen(draftScreen);
   } catch (err) {
-    handleCheckinError(err, 'Не получилось начать чекин. Можно попробовать ещё раз.');
+    handleCheckinError(err, t('errors.start'));
   } finally {
     startButton.disabled = !profile;
     logoutButton.disabled = historyButton.disabled = false;
@@ -285,22 +316,22 @@ document.querySelector('#home-button').addEventListener('click', () => {
 contextForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const emotions = [...options.querySelectorAll(':checked')].map(input => input.value);
-  if (!profile || logoutButton.disabled || saving || emotions.length < 1 || emotions.length > 4) return;
+  if (!profile || logoutButton.disabled || saving || emotions.length < 1 || emotions.length > maxStates) return;
   saving = true;
   historyButton.disabled = logoutButton.disabled = supportButton.disabled = backButton.disabled = true;
   contextInput.readOnly = true;
-  supportStatus.textContent = 'Айки-утка прислушивается к вашему состоянию…';
+  supportStatus.textContent = t('context.loading');
   updateSelection();
   error.hidden = true;
   try {
     const checkin = await post(`/api/sessions/${sessionId}/state`, { emotions, context_text: contextInput.value });
-    supportAnswer.textContent = checkin.ai_response ?? checkin.support_message;
+    supportAnswer.textContent = checkin.ai_response ?? t('saved.fallback');
     draftScreen = null;
     form.reset();
     contextForm.reset();
     showScreen(savedScreen);
   } catch (err) {
-    handleCheckinError(err, 'Не получилось сохранить чекин. Ваш текст и выбор здесь. Можно попробовать ещё раз.');
+    handleCheckinError(err, t('errors.save'));
   } finally {
     saving = false;
     supportStatus.textContent = '';
@@ -310,4 +341,7 @@ contextForm.addEventListener('submit', async (event) => {
   }
 });
 
-loadProfile();
+loadLocalization().then(() => {
+  updateSelection();
+  return loadProfile();
+});

@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Aikiduck — Экран приветствия</title>
+    <title data-i18n="welcome.pageTitle">Aikiduck — Экран приветствия</title>
     <style>
         [hidden] { display: none !important; }
         fieldset { border: 0; min-width: 0; }
@@ -260,26 +260,26 @@
 <body>
 
     <main class="app-container">
-    <header class="account-bar" aria-label="Аккаунт">
-        <a id="google-login" class="account-action" href="/api/auth/google" hidden>Войти через Google</a>
+    <header class="account-bar" aria-label="Аккаунт" data-i18n-aria-label="account.label">
+        <a id="google-login" class="account-action" href="/api/auth/google" data-i18n="account.login" hidden>Войти через Google</a>
         <p id="account-name" role="status" hidden></p>
-        <button id="history-button" class="account-action" type="button" hidden>История чекинов</button>
-        <button id="logout-button" class="account-action" type="button" hidden>Выйти</button>
+        <button id="history-button" class="account-action" type="button" data-i18n="account.history" hidden>История чекинов</button>
+        <button id="logout-button" class="account-action" type="button" data-i18n="account.logout" hidden>Выйти</button>
     </header>
     <div id="welcome-screen">
         <!-- Верхний блок: Утка + Слоган + Описание -->
         <div class="hero-section">
             <div class="hero-image">
-                <img src="/images/aikiduck-app-logo-345x345.png" width="345" height="345" alt="Айки-утка в кимоно">
+                <img src="/images/aikiduck-app-logo-345x345.png" width="345" height="345" alt="Айки-утка в кимоно" data-i18n-alt="welcome.imageAlt">
             </div>
             <div class="hero-text">
-                <h1 class="brand-title">Aikiduck</h1>
+                <h1 class="brand-title" data-i18n="welcome.title">Aikiduck</h1>
                 
                 <div class="slogan-block">
-                    <div class="slogan-en">Don't fight yourself.</div>
+                    <div class="slogan-en" data-i18n="welcome.slogan">Don't fight yourself.</div>
                 </div>
 
-                <div class="hero-description">
+                <div class="hero-description" data-i18n="welcome.description">
                     Это приложение помогает справиться с прокрастинацией, ступором, паникой и прочими неприятными состояниями.
                 </div>
             </div>
@@ -288,110 +288,143 @@
         <!-- Текстовый блок -->
         <div class="content-section">
             <p class="main-text">
-                Мы учимся <strong>использовать энергию сопротивления</strong> вместо того, чтобы бороться с собой. Ведь чем больше давишь на себя требованиями, виной и тревогой, тем тяжелее становится. Как в айкидо: сила противника перенаправляется, а не преодолевается ещё большей силой.
+                <span data-i18n="welcome.manifestoIntro">Мы учимся </span><strong data-i18n="welcome.manifestoEmphasis">использовать энергию сопротивления</strong><span data-i18n="welcome.manifestoRest"> вместо того, чтобы бороться с собой. Ведь чем больше давишь на себя требованиями, виной и тревогой, тем тяжелее становится. Как в айкидо: сила противника перенаправляется, а не преодолевается ещё большей силой.</span>
             </p>
-            <p class="main-text">
+            <p class="main-text" data-i18n="welcome.manifestoSecond">
                 Прокрастинация, тревога, раздражение — это не враги, которых необходимо победить, а внутренняя сила, которую можно понять и использовать.
             </p>
 
             <div class="list-block">
-                <div class="list-title">Для начала мы вместе:</div>
+                <div class="list-title" data-i18n="welcome.listTitle">Для начала мы вместе:</div>
                 <div class="list-item">
-                    <span class="bullet">•</span>
-                    <span>признаем, что с вами происходит, без обвинения</span>
+                    <span class="bullet" data-i18n="welcome.bullet">•</span>
+                    <span data-i18n="welcome.listAcknowledge">признаем, что с вами происходит, без обвинения</span>
                 </div>
                 <div class="list-item">
-                    <span class="bullet">•</span>
-                    <span>увидим скрытый смысл вашего состояния</span>
+                    <span class="bullet" data-i18n="welcome.bullet">•</span>
+                    <span data-i18n="welcome.listUnderstand">увидим скрытый смысл вашего состояния</span>
                 </div>
                 <div class="list-item">
-                    <span class="bullet">•</span>
-                    <span>сделаем одно маленькое движение, без насилия над собой</span>
+                    <span class="bullet" data-i18n="welcome.bullet">•</span>
+                    <span data-i18n="welcome.listStep">сделаем одно маленькое движение, без насилия над собой</span>
                 </div>
             </div>
         </div>
 
         <!-- Кнопка -->
         <div class="cta-section">
-            <button id="start-button" class="cta-button" type="button" disabled>Оценить своё состояние</button>
-            <p id="login-hint" hidden>Войдите через Google, чтобы сохранить свой чекин.</p>
+            <button id="start-button" class="cta-button" type="button" data-i18n="welcome.start" disabled>Оценить своё состояние</button>
+            <p id="login-hint" data-i18n="welcome.loginHint" hidden>Войдите через Google, чтобы сохранить свой чекин.</p>
             <div class="cta-subtext">
-                Начните с честного чекина, остальное вместе <span class="cta-arrow">→</span>
+                <span data-i18n="welcome.startHint">Начните с честного чекина, остальное вместе</span> <span class="cta-arrow" data-i18n="welcome.arrow">→</span>
             </div>
         </div>
     </div>
     <section id="state-screen" class="content-section" hidden aria-labelledby="state-title">
-        <h1 id="state-title" tabindex="-1">Что сейчас с вами?</h1>
-        <p>Можно выбрать от одного до четырёх состояний. Здесь нет неправильных ответов.</p>
+        <h1 id="state-title" tabindex="-1" data-i18n="state.title">Что сейчас с вами?</h1>
+        <p data-i18n="state.description">Можно выбрать от одного до четырёх состояний. Здесь нет неправильных ответов.</p>
         <form id="state-form">
             <fieldset>
-                <legend>Что откликается сейчас?</legend>
-                <div id="emotion-options" class="emotion-options"></div>
+                <legend data-i18n="state.legend">Что откликается сейчас?</legend>
+                <div id="emotion-options" class="emotion-options">
+                    <label class="emotion-option"><input type="checkbox" name="emotion" value="ANXIETY"><span data-i18n="states.ANXIETY">Тревога</span></label>
+                    <label class="emotion-option"><input type="checkbox" name="emotion" value="GUILT"><span data-i18n="states.GUILT">Вина</span></label>
+                    <label class="emotion-option"><input type="checkbox" name="emotion" value="SHAME"><span data-i18n="states.SHAME">Стыд</span></label>
+                    <label class="emotion-option"><input type="checkbox" name="emotion" value="FATIGUE"><span data-i18n="states.FATIGUE">Усталость / переутомление</span></label>
+                    <label class="emotion-option"><input type="checkbox" name="emotion" value="CHAOS"><span data-i18n="states.CHAOS">Мысли скачут</span></label>
+                    <label class="emotion-option"><input type="checkbox" name="emotion" value="AVERSION"><span data-i18n="states.AVERSION">Не хочется заниматься этой задачей / скука</span></label>
+                    <label class="emotion-option"><input type="checkbox" name="emotion" value="APATHY"><span data-i18n="states.APATHY">Апатия, подавленность</span></label>
+                    <label class="emotion-option"><input type="checkbox" name="emotion" value="IRRITATION"><span data-i18n="states.IRRITATION">Раздражение, протест</span></label>
+                    <label class="emotion-option"><input type="checkbox" name="emotion" value="FROZEN"><span data-i18n="states.FROZEN">Оцепенение / ступор</span></label>
+                    <label class="emotion-option"><input type="checkbox" name="emotion" value="PERFECTIONISM"><span data-i18n="states.PERFECTIONISM">Страх сделать неидеально</span></label>
+                </div>
             </fieldset>
-            <p id="selection-count" role="status">Выбрано: 0 из 4</p>
-            <button id="next-button" class="cta-button" type="submit" disabled>Далее</button>
+            <p id="selection-count" role="status" data-i18n="state.initialCounter">Выбрано: 0 из 4</p>
+            <button id="next-button" class="cta-button" type="submit" data-i18n="state.next" disabled>Далее</button>
         </form>
     </section>
     <section id="context-screen" class="content-section" hidden aria-labelledby="context-title">
-        <h1 id="context-title" tabindex="-1">Хочется рассказать немного больше?</h1>
+        <h1 id="context-title" tabindex="-1" data-i18n="context.title">Хочется рассказать немного больше?</h1>
         <form id="context-form" class="context-form">
-            <label for="context-text">Что сейчас даётся трудно? (необязательно)</label>
-            <textarea id="context-text" name="context_text" maxlength="4000" placeholder="Опишите, что с вами происходит, в чём трудность. Вы можете пропустить этот шаг, но если напишете, я смогу помочь вам более содержательно и точно"></textarea>
-            <p class="cta-subtext">Чтобы подготовить ответ, Айки-утка передаст выбранные состояния и текст в DeepSeek.</p>
+            <label for="context-text" data-i18n="context.label">Что сейчас даётся трудно? (необязательно)</label>
+            <textarea id="context-text" name="context_text" maxlength="4000" data-i18n-placeholder="context.placeholder" placeholder="Опишите, что с вами происходит, в чём трудность. Вы можете пропустить этот шаг, но если напишете, я смогу помочь вам более содержательно и точно"></textarea>
+            <p class="cta-subtext" data-i18n="context.dataNotice">Чтобы подготовить ответ, Айки-утка передаст выбранные состояния и текст в DeepSeek.</p>
             <div class="context-actions">
-                <button id="support-button" class="cta-button" type="submit">Получить поддержку</button>
-                <button id="back-button" class="account-action" type="button">Назад</button>
+                <button id="support-button" class="cta-button" type="submit" data-i18n="context.submit">Получить поддержку</button>
+                <button id="back-button" class="account-action" type="button" data-i18n="context.back">Назад</button>
             </div>
         </form>
         <p id="support-status" role="status"></p>
     </section>
     <section id="saved-screen" class="content-section" hidden aria-labelledby="saved-title">
-        <h1 id="saved-title" tabindex="-1">Чекин сохранён</h1>
+        <h1 id="saved-title" tabindex="-1" data-i18n="saved.title">Чекин сохранён</h1>
         <article class="support-card" aria-labelledby="support-title">
-            <h2 id="support-title">Ответ Айки-утки</h2>
+            <h2 id="support-title" data-i18n="saved.answerTitle">Ответ Айки-утки</h2>
             <p id="support-answer"></p>
         </article>
-        <button id="home-button" class="account-action" type="button">На главный экран</button>
+        <button id="home-button" class="account-action" type="button" data-i18n="saved.home">На главный экран</button>
     </section>
     <section id="history-screen" class="content-section" hidden aria-labelledby="history-title">
-        <h1 id="history-title" tabindex="-1">История чекинов</h1>
+        <h1 id="history-title" tabindex="-1" data-i18n="history.title">История чекинов</h1>
         <p id="history-status" role="status"></p>
         <table class="history-table" aria-labelledby="history-title" hidden>
             <thead>
                 <tr>
-                    <th scope="col">Дата</th>
-                    <th scope="col">Время</th>
-                    <th scope="col">Состояния</th>
+                    <th scope="col" data-i18n="history.date">Дата</th>
+                    <th scope="col" data-i18n="history.time">Время</th>
+                    <th scope="col" data-i18n="history.states">Состояния</th>
                 </tr>
             </thead>
             <tbody id="history-entries"></tbody>
         </table>
         <div class="history-actions">
-            <button id="history-start" class="account-action" type="button" hidden>К чекину</button>
-            <button id="history-retry" class="account-action" type="button" hidden>Попробовать ещё раз</button>
-            <button id="history-home" class="account-action" type="button">На главный экран</button>
+            <button id="history-start" class="account-action" type="button" data-i18n="history.start" hidden>К чекину</button>
+            <button id="history-retry" class="account-action" type="button" data-i18n="history.retry" hidden>Попробовать ещё раз</button>
+            <button id="history-home" class="account-action" type="button" data-i18n="history.home">На главный экран</button>
         </div>
     </section>
     <dialog id="checkin-dialog" class="checkin-dialog" aria-labelledby="checkin-title">
         <article>
-            <h2 id="checkin-title">Детали чекина</h2>
+            <h2 id="checkin-title" data-i18n="history.detailsTitle">Детали чекина</h2>
             <dl>
-                <dt>Дата и время</dt>
+                <dt data-i18n="history.dateTimeLabel">Дата и время</dt>
                 <dd id="checkin-date"></dd>
-                <dt>Выбранные состояния</dt>
+                <dt data-i18n="history.statesLabel">Выбранные состояния</dt>
                 <dd id="checkin-emotions"></dd>
-                <dt>Ваш контекст</dt>
+                <dt data-i18n="history.contextLabel">Ваш контекст</dt>
                 <dd id="checkin-context"></dd>
-                <dt>Ответ Айки-утки</dt>
+                <dt data-i18n="history.answerLabel">Ответ Айки-утки</dt>
                 <dd id="checkin-answer"></dd>
             </dl>
             <form method="dialog">
-                <button class="account-action" type="submit" autofocus>Закрыть</button>
+                <button class="account-action" type="submit" data-i18n="history.close" autofocus>Закрыть</button>
             </form>
         </article>
     </dialog>
     <p id="request-error" class="request-error" role="alert" hidden></p>
     </main>
+    <template id="locale-fallback">
+        <span data-i18n="account.signedIn">Вы вошли как {name}</span>
+        <span data-i18n="state.counter">Выбрано: {count} из {max}</span>
+        <span data-i18n="context.loading">Айки-утка прислушивается к вашему состоянию…</span>
+        <span data-i18n="saved.fallback">Айки-утка сейчас не смогла ответить, но ваш чекин сохранён. Если хочется, можно на минуту остановиться и почувствовать опору под ногами.</span>
+        <span data-i18n="history.loading">Загружаем ваши чекины…</span>
+        <span data-i18n="history.empty">Здесь пока пусто. Ваш первый чекин появится после того, как вы прислушаетесь к себе.</span>
+        <span data-i18n="history.openEntry">Открыть чекин, {date}, {time}. {labels}</span>
+        <span data-i18n="history.emotionsSeparator">, </span>
+        <span data-i18n="history.dateTime">{date}, {time}</span>
+        <span data-i18n="history.missingValue">—</span>
+        <span data-i18n="history.unknownDate">Дата и время неизвестны</span>
+        <span data-i18n="history.noContext">Контекст не добавлен</span>
+        <span data-i18n="history.noAnswer">Ответ Айки-утки для этого чекина не сохранился</span>
+        <span data-i18n="errors.login">Вход через Google не завершился. Можно попробовать ещё раз.</span>
+        <span data-i18n="errors.profile">Не получилось проверить вход. Можно обновить страницу или войти снова.</span>
+        <span data-i18n="errors.expired">Время входа истекло. Войдите через Google, чтобы продолжить.</span>
+        <span data-i18n="errors.start">Не получилось начать чекин. Можно попробовать ещё раз.</span>
+        <span data-i18n="errors.save">Не получилось сохранить чекин. Ваш текст и выбор здесь. Можно попробовать ещё раз.</span>
+        <span data-i18n="errors.history">Не получилось загрузить историю. Можно попробовать ещё раз.</span>
+        <span data-i18n="errors.logout">Не получилось выйти. Можно попробовать ещё раз.</span>
+    </template>
     <script src="/app.js" defer></script>
 </body>
 </html>

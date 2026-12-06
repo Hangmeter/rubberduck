@@ -1,7 +1,10 @@
 openapi: 3.0.3
 info:
   title: RubberDuck (Aikiduck) API
-  description: REST API спецификация для хобби-проекта Aikiduck
+  description: >
+    Спецификация REST API Aikiduck. Русские подписи интерфейса загружаются
+    отдельно как статический ресурс /locales/ru.json. В API состояния
+    представлены кодами из схемы Emotions.
   version: 1.0.0
 servers:
   - url: https://aikiduck.ru

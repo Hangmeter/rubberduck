@@ -12,6 +12,8 @@ docker compose exec db sh -c 'exec psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 
 Тип ENUM ограничивает каждый элемент массива `session_states.emotion` десятью значениями. Другие значения база не принимает.
 
+Коды из PostgreSQL используются как ключи секции `states` в [русском словаре интерфейса](../backend/public/locales/ru.json). Изменение подписи в словаре не требует миграции.
+
 | Значение | Смысл |
 | --- | --- |
 | `ANXIETY` | Тревога |
