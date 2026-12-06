@@ -12,6 +12,7 @@ Object.assign(process.env, {
 });
 const fastify = require('../server');
 const { pool } = fastify;
+const promptPath = join(__dirname, '..', 'prompts', 'deepseek-api-system.md');
 const user = { id: 4, email: 'aikiduck@example.test', name: 'Aikiduck', avatar_url: null };
 const cookie = '__Host-aikiduck-session=' + 'A'.repeat(43);
 const headers = { cookie };
@@ -187,6 +188,14 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     assert.deepEqual(query.mock.calls[1].arguments[1], [7, ['FROZEN'], '', user.id, null, true]);
   });
 
+  test('файл системного промпта содержит роль Aikiduck и лежит вне публичной статики', async () => {
+    const prompt = readFileSync(promptPath, 'utf8').trim();
+    assert.ok(prompt.length > 0);
+    assert.match(prompt, /\bAikiduck\b/);
+    const response = await fastify.inject({ method: 'GET', url: '/prompts/deepseek-api-system.md' });
+    assert.equal(response.statusCode, 404);
+  });
+
   test('DeepSeek получает маркеры и контекст, а сгенерированный ответ сохраняется', async () => {
     process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
     const context = 'Трудно открыть черновик.';
@@ -213,7 +222,7 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     const { model, messages } = JSON.parse(options.body);
     assert.equal(model, 'deepseek-flash');
     assert.equal(messages[0].role, 'system');
-    assert.match(messages[0].content, /Aikiduck/);
+    assert.equal(messages[0].content, readFileSync(promptPath, 'utf8').trim());
     assert.equal(messages[1].role, 'user');
     assert.deepEqual(JSON.parse(messages[1].content), { emotions: ['ANXIETY'], context_text: context });
     assert.equal(query.mock.callCount(), 3);

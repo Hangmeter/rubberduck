@@ -18,7 +18,9 @@
 
 ---
 
-## 2. Актуальный прогресс (Завершено и задеплоено на `aikiduck.ru`)
+## 2. Актуальный прогресс
+- **6 декабря 2026 г. — Системный промпт DeepSeek (issue #41):**
+  - Роль Айки-утки и правила ответа перенесены в `backend/prompts/deepseek-api-system.md`. Файл проверяется при запуске бэкенда. Миграция БД не требуется.
 - **6 декабря 2026 г. — Вынос текстов интерфейса в словарь (issue #38):**
   - Все русские подписи интерфейса, названия 10 состояний, статусы и ошибки вынесены в `backend/public/locales/ru.json` с безопасной подстановкой через `textContent` и `setAttribute`.
   - В `index.html` сохранены резервные fallback-тексты; добавлены юнит-тесты валидности JSON и сверки ключей.
@@ -42,14 +44,13 @@
 ---
 
 ## 3. Памятка по деплою на VPS
-- При обновлении `backend/server.js` пересобирать образ без кэша:
+- После изменения `backend/server.js` или системного промпта обновите рабочую копию и пересоздайте контейнер. Compose монтирует весь каталог `backend` в `/app`, включая `prompts/`.
   ```bash
   cd /opt/aikiduck
   git pull origin main
-  docker compose build --no-cache backend
   docker compose up -d --force-recreate backend
   ```
-- При обновлении только статики (`backend/public/`) достаточно `git pull origin main && docker compose up -d --build backend`.
+- При обновлении только статики (`backend/public/`) достаточно `git pull origin main`.
 - Если в PR добавлена новая миграция в `migrations/`, накатывать её на контейнер `db` **до** перезапуска `backend`:
   ```bash
   docker compose exec -T db sh -c 'exec psql -v ON_ERROR_STOP=1 -U "\(POSTGRES_USER" -d "\)POSTGRES_DB"' < migrations/<файл>.sql
