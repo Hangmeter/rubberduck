@@ -103,8 +103,9 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     assert.equal(query.mock.callCount(), 0);
   });
 
-  test('GET /api/sessions возвращает историю только авторизованного пользователя', async () => {
+  test('GET /api/sessions возвращает первую страницу истории только авторизованного пользователя', async () => {
     const entries = [{
+      total: '24',
       id: 7,
       created_at: new Date('2026-12-05T19:00:00Z'),
       updated_at: new Date('2026-12-05T19:15:00Z'),
@@ -116,16 +117,49 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     const response = await fastify.inject({ method: 'GET', url: '/api/sessions?user_id=99', headers });
     assert.equal(response.statusCode, 200);
     assert.equal(response.headers['cache-control'], 'no-store');
-    assert.deepEqual(response.json(), [{
-      ...entries[0], created_at: '2026-12-05T19:00:00.000Z', updated_at: '2026-12-05T19:15:00.000Z',
-    }]);
+    const { total, ...entry } = entries[0];
+    assert.deepEqual(response.json(), {
+      sessions: [{ ...entry, created_at: '2026-12-05T19:00:00.000Z', updated_at: '2026-12-05T19:15:00.000Z' }],
+      total: 24, page: 1, limit: 10, totalPages: 3,
+    });
     assert.equal(query.mock.callCount(), 2);
     const [sql, params] = query.mock.calls[1].arguments;
     assert.match(sql, /JOIN session_states AS ss ON ss.session_id = s.id/);
     assert.match(sql, /WHERE s.user_id = \$1/);
-    assert.match(sql, /ORDER BY COALESCE\(ss.updated_at, s.created_at\) DESC, s.id DESC/);
-    assert.match(sql, /LIMIT 50/);
-    assert.deepEqual(params, [user.id]);
+    assert.match(sql, /ORDER BY created_at DESC NULLS LAST, id DESC/);
+    assert.match(sql, /LIMIT \$3 OFFSET \(\(\$2::bigint - 1\) \* \$3::bigint\)/);
+    assert.deepEqual(params, [user.id, 1, 10]);
+  });
+
+  test('GET /api/sessions передаёт номер страницы и принимает границы размера страницы', async () => {
+    const entry = { id: 7, emotions: ['ANXIETY'], created_at: null, updated_at: null, context_text: null, ai_response: null };
+    authenticatedQuery(() => ({ rows: [{ ...entry, total: '51' }] }));
+    for (const limit of [1, 50]) {
+      const response = await fastify.inject({ url: `/api/sessions?page=2&limit=${limit}`, headers });
+      assert.equal(response.statusCode, 200);
+      assert.deepEqual(response.json(), {
+        sessions: [entry], total: 51, page: 2, limit, totalPages: limit === 1 ? 51 : 2,
+      });
+      assert.deepEqual(query.mock.calls.at(-1).arguments[1], [user.id, 2, limit]);
+    }
+  });
+
+  test('GET /api/sessions сохраняет метаданные при пустой истории или странице за пределами списка', async () => {
+    for (const total of [0, 3]) {
+      authenticatedQuery(() => ({ rows: [{ id: null, total: String(total) }] }));
+      const response = await fastify.inject({ url: '/api/sessions?page=9007199254740991', headers });
+      assert.equal(response.statusCode, 200);
+      assert.deepEqual(response.json(), { sessions: [], total, page: Number.MAX_SAFE_INTEGER, limit: 10, totalPages: 1 });
+    }
+  });
+
+  test('GET /api/sessions отклоняет параметры вне допустимых границ', async () => {
+    for (const params of ['page=0', 'page=-1', 'page=1.5', 'page=9007199254740992', 'page=text',
+      'limit=0', 'limit=51', 'limit=2.5', 'limit=text']) {
+      const response = await fastify.inject({ url: `/api/sessions?${params}`, headers });
+      assert.equal(response.statusCode, 400, params);
+    }
+    assert.equal(query.mock.callCount(), 0);
   });
 
   test('GET /api/sessions без входа возвращает 401 без чтения истории', async () => {

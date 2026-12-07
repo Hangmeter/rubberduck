@@ -239,18 +239,41 @@ async function generateSupport(emotions, context, log) {
   return null;
 }
 
-fastify.get('/api/sessions', { preHandler: requireUser }, async request => {
-  // В историю попадают только принадлежащие пользователю чекины с сохранёнными состояниями.
+fastify.get('/api/sessions', {
+  preHandler: requireUser,
+  schema: {
+    querystring: {
+      type: 'object',
+      properties: {
+        page: { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER, default: 1 },
+        limit: { type: 'integer', minimum: 1, maximum: 50, default: 10 },
+      },
+    },
+  },
+}, async request => {
+  const { page, limit } = request.query;
+  // Считаем и выбираем завершённые чекины владельца в одном снимке БД.
   const { rows } = await pool.query(`
-    SELECT s.id, s.created_at, ss.updated_at, ss.emotion::text[] AS emotions,
-           s.context_text, s.ai_response
-    FROM sessions AS s
-    JOIN session_states AS ss ON ss.session_id = s.id
-    WHERE s.user_id = $1
-    ORDER BY COALESCE(ss.updated_at, s.created_at) DESC, s.id DESC
-    LIMIT 50
-  `, [request.user.id]);
-  return rows;
+    WITH completed AS NOT MATERIALIZED (
+      SELECT s.id, s.created_at, ss.updated_at, ss.emotion::text[] AS emotions,
+             s.context_text, s.ai_response
+      FROM sessions AS s
+      JOIN session_states AS ss ON ss.session_id = s.id
+      WHERE s.user_id = $1
+    )
+    SELECT counts.total, entries.*
+    FROM (SELECT count(*) AS total FROM completed) AS counts
+    LEFT JOIN (
+      SELECT * FROM completed
+      ORDER BY created_at DESC NULLS LAST, id DESC
+      LIMIT $3 OFFSET (($2::bigint - 1) * $3::bigint)
+    ) AS entries ON true
+    ORDER BY entries.created_at DESC NULLS LAST, entries.id DESC
+  `, [request.user.id, page, limit]);
+  const total = Number(rows[0].total);
+  // LEFT JOIN возвращает итоговое число даже для страницы без записей.
+  const sessions = rows.filter(row => row.id !== null).map(({ total, ...session }) => session);
+  return { sessions, total, page, limit, totalPages: Math.max(1, Math.ceil(total / limit)) };
 });
 
 fastify.post('/api/sessions', { preHandler: requireUser }, async (request, reply) => {

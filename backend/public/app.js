@@ -69,11 +69,18 @@ const historyButton = document.querySelector('#history-button');
 const historyStatus = document.querySelector('#history-status');
 const historyEntries = document.querySelector('#history-entries');
 const historyTable = historyEntries.closest('table');
+const historyPagination = document.querySelector('#history-pagination');
+const historyPrevious = document.querySelector('#history-previous');
+const historyNext = document.querySelector('#history-next');
+const historyPages = document.querySelector('#history-pages');
+const historyTotal = document.querySelector('#history-total');
 const historyStart = document.querySelector('#history-start');
 const historyRetry = document.querySelector('#history-retry');
 const checkinDialog = document.querySelector('#checkin-dialog');
 const dateFormatter = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short' });
 const timeFormatter = new Intl.DateTimeFormat('ru-RU', { timeStyle: 'short' });
+const historyPlural = new Intl.PluralRules('ru-RU');
+const historyNumber = new Intl.NumberFormat('ru-RU');
 const options = document.querySelector('#emotion-options');
 const error = document.querySelector('#request-error');
 const login = document.querySelector('#google-login');
@@ -85,6 +92,8 @@ let sessionId;
 let saving = false;
 let draftScreen = null;
 let historyRequest;
+let historyPage = 1;
+let requestedHistoryPage = 1;
 
 function showError(message) {
   error.textContent = message;
@@ -105,6 +114,7 @@ function showScreen(screen, focus = screen.querySelector('h1')) {
     historyRequest = undefined;
     if (checkinDialog.open) checkinDialog.close();
     historyEntries.replaceChildren();
+    historyPagination.hidden = true;
   }
   for (const item of screens) item.hidden = item !== screen;
   focus.focus();
@@ -170,7 +180,7 @@ function handleCheckinError(err, message) {
 }
 
 function historyRow(checkin) {
-  const timestamp = checkin.updated_at ?? checkin.created_at;
+  const timestamp = checkin.created_at ?? checkin.updated_at;
   const moment = timestamp ? new Date(timestamp) : null;
   const date = moment ? dateFormatter.format(moment) : t('history.missingValue');
   const time = moment ? timeFormatter.format(moment) : t('history.missingValue');
@@ -204,25 +214,80 @@ function historyRow(checkin) {
   return row;
 }
 
-async function openHistory() {
+function renderHistoryPagination({ total, page, totalPages }) {
+  const focusPage = historyPagination.contains(document.activeElement);
+  historyPage = page;
+  historyPagination.hidden = !total;
+  historyPrevious.disabled = page <= 1;
+  historyNext.disabled = page >= totalPages;
+  historyPages.replaceChildren();
+  if (!total) {
+    historyTotal.textContent = '';
+    return;
+  }
+
+  const center = Math.min(Math.max(page, 3), totalPages - 2);
+  const pages = totalPages <= 7
+    ? Array.from({ length: totalPages }, (_, i) => i + 1)
+    : [1, center - 1, center, center + 1, totalPages];
+
+  let previous = 0;
+  for (const number of pages) {
+    if (number > previous + 1) {
+      const gap = document.createElement('li');
+      gap.setAttribute('aria-hidden', 'true');
+      gap.textContent = t('history.pagination.gap');
+      historyPages.append(gap);
+    }
+    const item = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'account-action';
+    button.textContent = historyNumber.format(number);
+    button.setAttribute('aria-label', t('history.pagination.page', { page: button.textContent }));
+    if (number === page) button.setAttribute('aria-current', 'page');
+    button.addEventListener('click', () => {
+      if (number !== historyPage) openHistory(number);
+    });
+    item.append(button);
+    historyPages.append(item);
+    previous = number;
+  }
+  historyTotal.textContent = t('history.pagination.summary', {
+    total: historyNumber.format(total),
+    totalPages: historyNumber.format(totalPages),
+    records: t(`history.pagination.records.${historyPlural.select(total)}`),
+    pages: t(`history.pagination.pages.${historyPlural.select(totalPages) === 'one' ? 'one' : 'other'}`),
+  });
+  if (focusPage) historyPages.querySelector('[aria-current="page"]').focus();
+}
+
+async function openHistory(page = 1) {
   if (!profile || logoutButton.disabled) return;
+  if (historyRequest && page === requestedHistoryPage) return;
   historyRequest?.abort();
   const controller = new AbortController();
   historyRequest = controller;
+  requestedHistoryPage = page;
   error.hidden = true;
-  historyEntries.replaceChildren();
-  historyTable.hidden = historyStart.hidden = historyRetry.hidden = true;
+  historyStart.hidden = historyRetry.hidden = true;
   historyStatus.textContent = t('history.loading');
-  showScreen(historyScreen);
+  if (historyScreen.hidden) {
+    historyTable.hidden = true;
+    showScreen(historyScreen);
+  }
   try {
-    const response = await fetch('/api/sessions', { signal: controller.signal });
+    const params = new URLSearchParams({ page });
+    const response = await fetch(`/api/sessions?${params}`, { signal: controller.signal });
     if (!response.ok) throw Object.assign(new Error('history unavailable'), { status: response.status });
-    const checkins = await response.json();
+    const result = await response.json();
     if (historyRequest !== controller) return;
-    historyEntries.replaceChildren(...checkins.map(historyRow));
-    historyTable.hidden = !checkins.length;
-    historyStart.hidden = Boolean(checkins.length);
-    historyStatus.textContent = checkins.length ? '' : t('history.empty');
+    if (result.total && result.page > result.totalPages) return openHistory(result.totalPages);
+    historyEntries.replaceChildren(...result.sessions.map(historyRow));
+    historyTable.hidden = !result.sessions.length;
+    historyStart.hidden = Boolean(result.total);
+    historyStatus.textContent = result.total ? '' : t('history.empty');
+    renderHistoryPagination(result);
   } catch (err) {
     if (historyRequest !== controller) return;
     if (err.status === 401) {
@@ -236,8 +301,10 @@ async function openHistory() {
   }
 }
 
-historyButton.addEventListener('click', openHistory);
-historyRetry.addEventListener('click', openHistory);
+historyButton.addEventListener('click', () => openHistory());
+historyRetry.addEventListener('click', () => openHistory(requestedHistoryPage));
+historyPrevious.addEventListener('click', () => openHistory(historyPage - 1));
+historyNext.addEventListener('click', () => openHistory(historyPage + 1));
 document.querySelector('#history-home').addEventListener('click', () => {
   showScreen(welcomeScreen, startButton);
 });

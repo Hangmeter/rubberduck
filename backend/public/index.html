@@ -32,6 +32,12 @@
         .history-table tbody tr:hover { background: #f8fafc; }
         .history-entry { border: 0; background: none; color: #2b6cb0; font: inherit; text-align: left; text-decoration: underline; overflow-wrap: anywhere; cursor: pointer; }
         .history-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+        .history-pagination { display: grid; gap: 8px; justify-items: center; }
+        .history-page-controls, .history-pages { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
+        .history-pages { list-style: none; }
+        .history-page-controls .account-action { min-width: 2.5rem; min-height: 2.5rem; padding: 4px 8px; }
+        .history-page-controls button[aria-current="page"] { background: #2b6cb0; color: #fff; }
+        .history-page-controls button:disabled { opacity: .5; cursor: default; }
         #history-status:empty { position: absolute; }
         .checkin-dialog { width: min(640px, calc(100% - 32px)); max-height: calc(100% - 32px); margin: auto; border: 1px solid #cbd5e0; border-radius: 16px; color: #2d3748; }
         .checkin-dialog::backdrop { background: rgb(26 32 44 / 55%); }
@@ -377,6 +383,14 @@
             </thead>
             <tbody id="history-entries"></tbody>
         </table>
+        <nav id="history-pagination" class="history-pagination" aria-label="Страницы истории чекинов" data-i18n-aria-label="history.pagination.label" hidden>
+            <div class="history-page-controls">
+                <button id="history-previous" class="account-action" type="button" aria-label="Предыдущая страница" data-i18n-aria-label="history.pagination.previous" data-i18n="history.pagination.previousArrow" disabled>←</button>
+                <ol id="history-pages" class="history-pages"></ol>
+                <button id="history-next" class="account-action" type="button" aria-label="Следующая страница" data-i18n-aria-label="history.pagination.next" data-i18n="history.pagination.nextArrow" disabled>→</button>
+            </div>
+            <p id="history-total" role="status"></p>
+        </nav>
         <div class="history-actions">
             <button id="history-start" class="account-action" type="button" data-i18n="history.start" hidden>К чекину</button>
             <button id="history-retry" class="account-action" type="button" data-i18n="history.retry" hidden>Попробовать ещё раз</button>
@@ -417,6 +431,14 @@
         <span data-i18n="history.unknownDate">Дата и время неизвестны</span>
         <span data-i18n="history.noContext">Контекст не добавлен</span>
         <span data-i18n="history.noAnswer">Ответ Айки-утки для этого чекина не сохранился</span>
+        <span data-i18n="history.pagination.page">Страница {page}</span>
+        <span data-i18n="history.pagination.gap">…</span>
+        <span data-i18n="history.pagination.summary">Всего {total} {records} на {totalPages} {pages}</span>
+        <span data-i18n="history.pagination.records.one">запись</span>
+        <span data-i18n="history.pagination.records.few">записи</span>
+        <span data-i18n="history.pagination.records.many">записей</span>
+        <span data-i18n="history.pagination.pages.one">странице</span>
+        <span data-i18n="history.pagination.pages.other">страницах</span>
         <span data-i18n="errors.login">Вход через Google не завершился. Можно попробовать ещё раз.</span>
         <span data-i18n="errors.profile">Не получилось проверить вход. Можно обновить страницу или войти снова.</span>
         <span data-i18n="errors.expired">Время входа истекло. Войдите через Google, чтобы продолжить.</span>
