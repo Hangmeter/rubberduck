@@ -111,11 +111,29 @@ paths:
     get:
       summary: Получить историю чекинов текущего пользователя
       description: >
-        До 50 собственных чекинов с сохранёнными состояниями. Сначала
-        возвращаются самые свежие по updated_at или created_at, затем по
-        убыванию id при одинаковом времени. Если чекинов нет, возвращается [].
+        Постраничная история собственных чекинов с сохранёнными состояниями.
+        Записи отсортированы по убыванию created_at, затем id при совпадении даты.
+        Если запрошенная страница находится за пределами истории или история пуста,
+        sessions будет пустым массивом, а метаданные сохранятся.
       security:
         - SessionCookie: []
+      parameters:
+        - name: page
+          in: query
+          description: Номер страницы, начиная с 1
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 9007199254740991
+            default: 1
+        - name: limit
+          in: query
+          description: Число записей на странице
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
       responses:
         '200':
           description: История чекинов
@@ -127,10 +145,36 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                maxItems: 50
-                items:
-                  $ref: '#/components/schemas/CheckinHistoryEntry'
+                type: object
+                required: [sessions, total, page, limit, totalPages]
+                properties:
+                  sessions:
+                    type: array
+                    maxItems: 50
+                    items:
+                      $ref: '#/components/schemas/CheckinHistoryEntry'
+                  total:
+                    type: integer
+                    minimum: 0
+                    description: Общее число завершённых чекинов пользователя
+                  page:
+                    type: integer
+                    minimum: 1
+                    description: Запрошенная страница
+                  limit:
+                    type: integer
+                    minimum: 1
+                    maximum: 50
+                  totalPages:
+                    type: integer
+                    minimum: 1
+                    description: Округлённое вверх отношение total к limit, минимум 1
+        '400':
+          description: Некорректный номер страницы или размер страницы
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '500':
