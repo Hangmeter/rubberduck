@@ -327,6 +327,77 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     assert.deepEqual(params, [7, user.id, answer, '12']);
   });
 
+  test('повтор использует сохранённые маркеры и контекст и записывает ответ той же версии', async () => {
+    process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
+    const answer = 'Можно мягко прислушаться к своим ощущениям.';
+    const checkin = { ai_response: null, context_text: 'Сохранённый контекст', emotions: ['ANXIETY'], version: '19' };
+    authenticatedQuery(sql => sql.includes('SELECT s.ai_response')
+      ? { rows: [checkin] }
+      : { rows: [{ ai_response: answer }], rowCount: 1 });
+    const provider = mock.method(globalThis, 'fetch', async () =>
+      Response.json({ choices: [{ message: { content: answer } }] }));
+    const response = await fastify.inject({
+      method: 'POST', url: '/api/sessions/7/retry-ai', headers,
+      payload: { context_text: 'Подмена из запроса', emotions: ['SHAME'] },
+    });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), { ai_response: answer });
+    const [select, selectParams] = query.mock.calls[1].arguments;
+    assert.match(select, /JOIN session_states AS ss ON ss.session_id = s.id/);
+    assert.match(select, /WHERE s.id = \$1 AND s.user_id = \$2/);
+    assert.deepEqual(selectParams, [7, user.id]);
+    const [update, updateParams] = query.mock.calls[2].arguments;
+    assert.match(update, /WHERE id = \$1 AND user_id = \$2 AND xmin::text = \$4 AND ai_response IS NULL/);
+    assert.deepEqual(updateParams, [7, user.id, answer, '19']);
+    assert.equal(provider.mock.callCount(), 1);
+    const [, options] = provider.mock.calls[0].arguments;
+    const { messages, model } = JSON.parse(options.body);
+    assert.equal(model, 'deepseek-flash');
+    assert.deepEqual(JSON.parse(messages[1].content), { emotions: checkin.emotions, context_text: checkin.context_text });
+  });
+
+  test('повтор при ошибке DeepSeek возвращает 502 и не затирает сохранённый чекин', async () => {
+    process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
+    authenticatedQuery(() => ({ rows: [{
+      ai_response: null, context_text: null, emotions: ['FROZEN'], version: '19',
+    }] }));
+    const provider = mock.method(globalThis, 'fetch', async () => { throw new DOMException('Timeout', 'TimeoutError'); });
+    for (let i = 0; i < 2; i++) {
+      const response = await fastify.inject({ method: 'POST', url: '/api/sessions/7/retry-ai', headers });
+      assert.equal(response.statusCode, 502);
+    }
+    assert.equal(provider.mock.callCount(), 2);
+    assert.equal(query.mock.callCount(), 4);
+    assert.ok(query.mock.calls.every(call => !call.arguments[0].includes('UPDATE')));
+  });
+
+  test('повтор возвращает 409 для готового ответа и 404 для чужого или незавершённого чекина', async () => {
+    process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
+    authenticatedQuery((_, [id, userId]) => {
+      assert.equal(userId, user.id);
+      return { rows: id === 7 ? [{ ai_response: 'Сохранённый ответ' }] : [] };
+    });
+    const provider = mock.method(globalThis, 'fetch', async () => { throw new Error('Неожиданный вызов DeepSeek'); });
+    for (const [id, status] of [[7, 409], [8, 404]]) {
+      const response = await fastify.inject({ method: 'POST', url: `/api/sessions/${id}/retry-ai`, headers });
+      assert.equal(response.statusCode, status);
+    }
+    assert.equal(provider.mock.callCount(), 0);
+    assert.equal(query.mock.callCount(), 4);
+  });
+
+  test('повтор защищён авторизацией и проверяет идентификатор чекина', async () => {
+    const request = { method: 'POST', url: '/api/sessions/7/retry-ai' };
+    assert.equal((await fastify.inject(request)).statusCode, 401);
+    assert.equal((await fastify.inject({
+      ...request, headers: { ...headers, origin: 'https://other.example' },
+    })).statusCode, 403);
+    for (const id of ['0', '1.5', '2147483648', '684fa340-1d3d-4acb-bef5-407227e09d84']) {
+      assert.equal((await fastify.inject({ ...request, url: `/api/sessions/${id}/retry-ai`, headers })).statusCode, 400);
+    }
+    assert.equal(query.mock.callCount(), 0);
+  });
+
   test('ошибка или пустой ответ DeepSeek не отменяет сохранённый чекин', async () => {
     process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
     authenticatedQuery(() => ({ rows: [{

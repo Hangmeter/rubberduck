@@ -34,7 +34,8 @@
         .history-table .history-row-delete { padding: 4px; }
         .history-delete-action { color: #9b2c2c; border-color: #c68a8a; }
         .history-delete-action:disabled { opacity: .5; cursor: default; }
-        .history-delete-error { color: #9b2c2c; }
+        .history-dialog-error { color: #9b2c2c; }
+        #checkin-retry-status:empty { position: absolute; }
         .history-entry { border: 0; background: none; color: #2b6cb0; font: inherit; text-align: left; text-decoration: underline; overflow-wrap: anywhere; cursor: pointer; }
         .history-actions { display: flex; flex-wrap: wrap; gap: 12px; }
         .history-pagination { display: grid; gap: 8px; justify-items: center; }
@@ -420,8 +421,11 @@
                 <dt data-i18n="history.answerLabel">Ответ Айки-утки</dt>
                 <dd id="checkin-answer"></dd>
             </dl>
+            <p id="checkin-retry-status" role="status"></p>
+            <p id="checkin-retry-error" class="history-dialog-error" role="alert" hidden></p>
             <form method="dialog" class="history-actions">
-                <button class="account-action" type="submit" data-i18n="history.close" autofocus>Закрыть</button>
+                <button id="checkin-close" class="account-action" type="submit" data-i18n="history.close" autofocus>Закрыть</button>
+                <button id="checkin-retry-ai" class="account-action" type="button" data-i18n="history.retryAi.button" hidden>Спросить Айки-утку ещё раз</button>
                 <button id="checkin-delete" class="account-action history-delete-action" type="button" data-i18n="history.deletion.entry">Удалить запись</button>
             </form>
         </article>
@@ -430,7 +434,7 @@
         <article>
             <h2 id="history-delete-title" data-i18n="history.deletion.title">Удаление из журнала</h2>
             <p id="history-delete-message"></p>
-            <p id="history-delete-error" class="history-delete-error" role="alert" hidden></p>
+            <p id="history-delete-error" class="history-dialog-error" role="alert" hidden></p>
             <form id="history-delete-form" class="history-actions">
                 <button id="history-delete-cancel" class="account-action" type="button" data-i18n="history.deletion.cancel" autofocus>Оставить</button>
                 <button id="history-delete-confirm" class="account-action history-delete-action" type="submit" data-i18n="history.deletion.confirm">Удалить</button>
@@ -453,6 +457,10 @@
         <span data-i18n="history.unknownDate">Дата и время неизвестны</span>
         <span data-i18n="history.noContext">Контекст не добавлен</span>
         <span data-i18n="history.noAnswer">Ответ Айки-утки для этого чекина не сохранился</span>
+        <span data-i18n="history.retryAi.loading">Айки-утка собирается с мыслями…</span>
+        <span data-i18n="history.retryAi.ready">Ответ Айки-утки готов.</span>
+        <span data-i18n="errors.retryAi">Пока связь с Айки-уткой прерывается. Можно попробовать чуть позже.</span>
+        <span data-i18n="errors.retryAiConflict">Чекин мог измениться или ответ ещё готовится. Можно обновить историю чуть позже.</span>
         <span data-i18n="history.deletion.selectEntry">Выбрать чекин, {date}, {time}. {labels}</span>
         <span data-i18n="history.deletion.removeEntry">Удалить чекин, {date}, {time}. {labels}</span>
         <span data-i18n="history.deletion.selected">Удалить выбранные ({count})</span>

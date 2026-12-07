@@ -213,7 +213,7 @@ paths:
           in: path
           required: true
           schema:
-            $ref: '#/components/schemas/DeletableSessionId'
+            $ref: '#/components/schemas/SessionId'
       responses:
         '204':
           description: Чекин удалён
@@ -253,7 +253,7 @@ paths:
                   maxItems: 50
                   uniqueItems: true
                   items:
-                    $ref: '#/components/schemas/DeletableSessionId'
+                    $ref: '#/components/schemas/SessionId'
       responses:
         '200':
           description: Количество фактически удалённых чекинов
@@ -273,6 +273,62 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/ForbiddenOrigin'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/sessions/{id}/retry-ai:
+    post:
+      summary: Повторно получить ответ Айки-утки
+      description: >
+        Повтор доступен для завершённого чекина текущего пользователя,
+        у которого ai_response равен null. В DeepSeek отправляются
+        сохранённые состояния и контекст.
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      responses:
+        '200':
+          description: Новый ответ сохранён
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ai_response]
+                properties:
+                  ai_response:
+                    type: string
+        '400':
+          description: Некорректный идентификатор
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrigin'
+        '404':
+          description: Сессия не найдена, принадлежит другому пользователю или не содержит состояний
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: Ответ уже сохранён, повтор выполняется или чекин изменился во время генерации
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '502':
+          description: DeepSeek недоступен или не вернул полный ответ. Чекин остаётся без ответа.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '500':
           $ref: '#/components/responses/ServerError'
   /api/sessions/{id}/state:
@@ -370,7 +426,7 @@ components:
       name: __Host-aikiduck-session
       description: Cookie сессии на 7 дней с атрибутами Secure, HttpOnly и SameSite=Lax.
   schemas:
-    DeletableSessionId:
+    SessionId:
       type: integer
       format: int32
       minimum: 1

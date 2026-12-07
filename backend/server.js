@@ -205,6 +205,7 @@ const sessionIdSchema = { type: 'integer', minimum: 1, maximum: 2147483647 };
 const sessionParamsSchema = { type: 'object', required: ['id'], properties: { id: sessionIdSchema } };
 
 const fallbackSupport = 'Айки-утка сейчас не смогла ответить, но ваш чекин сохранён. Если хочется, можно на минуту остановиться и почувствовать опору под ногами.';
+const activeSupportRetries = new Set();
 
 async function generateSupport(emotions, context, log) {
   const key = process.env.DEEPSEEK_API_KEY?.trim();
@@ -240,6 +241,48 @@ async function generateSupport(emotions, context, log) {
   }
   return null;
 }
+
+async function saveSupport(id, userId, answer, version) {
+  // Ответ можно записать только в ту версию чекина, для которой он был запрошен.
+  const { rows } = await pool.query(`
+    UPDATE sessions SET ai_response = $3
+    WHERE id = $1 AND user_id = $2 AND xmin::text = $4 AND ai_response IS NULL
+    RETURNING ai_response
+  `, [id, userId, answer, version]);
+  return rows[0]?.ai_response;
+}
+
+fastify.post('/api/sessions/:id/retry-ai', {
+  preHandler: requireUser,
+  schema: { params: sessionParamsSchema },
+}, async (request, reply) => {
+  const { id } = request.params;
+  const userId = request.user.id;
+  const retryKey = `${userId}:${id}`;
+  // Двойное нажатие или вторая вкладка не должны повторно вызывать DeepSeek.
+  if (activeSupportRetries.has(retryKey)) {
+    return reply.code(409).send({ message: 'Ответ уже готовится.' });
+  }
+  activeSupportRetries.add(retryKey);
+  try {
+    const { rows: [checkin] } = await pool.query(`
+      SELECT s.ai_response, s.context_text, s.xmin::text AS version, ss.emotion::text[] AS emotions
+      FROM sessions AS s JOIN session_states AS ss ON ss.session_id = s.id
+      WHERE s.id = $1 AND s.user_id = $2
+    `, [id, userId]);
+    if (!checkin) return reply.code(404).send({ message: 'Сессия не найдена' });
+    if (checkin.ai_response !== null) return reply.code(409).send({ message: 'Ответ уже сохранён.' });
+
+    const answer = await generateSupport(checkin.emotions, checkin.context_text, request.log);
+    if (!answer) return reply.code(502).send({ message: 'Айки-утка пока не смогла ответить. Можно попробовать позже.' });
+
+    const saved = await saveSupport(id, userId, answer, checkin.version);
+    if (!saved) return reply.code(409).send({ message: 'Чекин изменился во время подготовки ответа.' });
+    return { ai_response: saved };
+  } finally {
+    activeSupportRetries.delete(retryKey);
+  }
+});
 
 fastify.get('/api/sessions', {
   preHandler: requireUser,
@@ -375,13 +418,8 @@ fastify.post('/api/sessions/:id/state', {
   const answer = await generateSupport(checkin.emotions, context, request.log);
   if (answer) {
     try {
-      // Версия строки защищает новый чекин от ответа на более ранний запрос.
-      const saved = await pool.query(`
-        UPDATE sessions SET ai_response = $3
-        WHERE id = $1 AND user_id = $2 AND xmin::text = $4
-        RETURNING ai_response
-      `, [id, request.user.id, answer, version]);
-      if (saved.rowCount) return { ...checkin, ai_response: saved.rows[0].ai_response };
+      const saved = await saveSupport(id, request.user.id, answer, version);
+      if (saved) return { ...checkin, ai_response: saved };
     } catch (err) {
       request.log.warn({ code: err.code }, 'Не удалось сохранить ответ Айки-утки');
     }
