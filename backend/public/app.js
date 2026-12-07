@@ -80,6 +80,11 @@ const historyTotal = document.querySelector('#history-total');
 const historyStart = document.querySelector('#history-start');
 const historyRetry = document.querySelector('#history-retry');
 const checkinDialog = document.querySelector('#checkin-dialog');
+const checkinAnswer = document.querySelector('#checkin-answer');
+const checkinClose = document.querySelector('#checkin-close');
+const checkinRetry = document.querySelector('#checkin-retry-ai');
+const checkinRetryStatus = document.querySelector('#checkin-retry-status');
+const checkinRetryError = document.querySelector('#checkin-retry-error');
 const checkinDelete = document.querySelector('#checkin-delete');
 const deleteDialog = document.querySelector('#history-delete-dialog');
 const deleteForm = document.querySelector('#history-delete-form');
@@ -104,7 +109,8 @@ let draftScreen = null;
 let historyRequest;
 let historyPage = 1;
 let requestedHistoryPage = 1;
-let openedCheckinId;
+let openedCheckin;
+let retryingSupport = false;
 let pendingDeletion;
 let deleting = false;
 
@@ -121,10 +127,17 @@ function showProfile(user) {
   startButton.disabled = !user;
 }
 
+function cancelHistoryRequest() {
+  if (historyRequest) {
+    historyRequest.abort();
+    historyRequest = undefined;
+    historyStatus.textContent = '';
+  }
+}
+
 function showScreen(screen, focus = screen.querySelector('h1')) {
   if (screen !== historyScreen) {
-    historyRequest?.abort();
-    historyRequest = undefined;
+    cancelHistoryRequest();
     if (deleteDialog.open) deleteDialog.close();
     if (checkinDialog.open) checkinDialog.close();
     historyEntries.replaceChildren();
@@ -206,11 +219,7 @@ function updateHistorySelection() {
 
 function confirmHistoryDeletion(ids, bulk = false) {
   if (!profile || logoutButton.disabled || deleting || deleteDialog.open || !ids.length) return;
-  if (historyRequest) {
-    historyRequest.abort();
-    historyRequest = undefined;
-    historyStatus.textContent = '';
-  }
+  cancelHistoryRequest();
   pendingDeletion = { ids, bulk };
   deleteError.hidden = true;
   deleteMessage.textContent = bulk
@@ -229,7 +238,7 @@ historyDeleteSelected.addEventListener('click', () => {
   confirmHistoryDeletion(ids, true);
 });
 checkinDelete.addEventListener('click', () => {
-  if (openedCheckinId !== undefined) confirmHistoryDeletion([openedCheckinId]);
+  if (openedCheckin && !retryingSupport) confirmHistoryDeletion([openedCheckin.id]);
 });
 deleteCancel.addEventListener('click', () => deleteDialog.close());
 deleteDialog.addEventListener('cancel', event => {
@@ -273,6 +282,37 @@ deleteForm.addEventListener('submit', async event => {
   }
 });
 
+function renderCheckinAnswer(checkin) {
+  checkinAnswer.textContent = checkin.ai_response ?? t('history.noAnswer');
+  checkinRetry.hidden = checkin.ai_response !== null;
+}
+
+checkinRetry.addEventListener('click', async () => {
+  const checkin = openedCheckin;
+  if (!checkin || checkin.ai_response !== null || retryingSupport) return;
+  retryingSupport = checkinRetry.disabled = checkinClose.disabled = checkinDelete.disabled = true;
+  checkinRetryStatus.textContent = t('history.retryAi.loading');
+  checkinRetryError.hidden = true;
+  try {
+    const result = await post(`/api/sessions/${checkin.id}/retry-ai`, {});
+    // Строка журнала и диалог используют одну запись, поэтому повторное открытие покажет новый ответ.
+    checkin.ai_response = result.ai_response;
+    renderCheckinAnswer(checkin);
+    checkinRetryStatus.textContent = t('history.retryAi.ready');
+  } catch (err) {
+    checkinRetryStatus.textContent = '';
+    if (err.status === 401) {
+      handleCheckinError(err);
+      return;
+    }
+    checkinRetryError.textContent = t(err.status === 409 || err.status === 404 ? 'errors.retryAiConflict' : 'errors.retryAi');
+    checkinRetryError.hidden = false;
+  } finally {
+    retryingSupport = checkinRetry.disabled = checkinClose.disabled = checkinDelete.disabled = false;
+    if (checkinDialog.open && checkinRetry.hidden) checkinClose.focus();
+  }
+});
+
 function historyRow(checkin) {
   const timestamp = checkin.created_at ?? checkin.updated_at;
   const moment = timestamp ? new Date(timestamp) : null;
@@ -313,11 +353,14 @@ function historyRow(checkin) {
   deleteCell.append(remove);
   row.addEventListener('click', event => {
     if (selectionCell.contains(event.target) || deleteCell.contains(event.target)) return;
-    openedCheckinId = checkin.id;
+    cancelHistoryRequest();
+    openedCheckin = checkin;
     document.querySelector('#checkin-date').textContent = moment ? t('history.dateTime', { date, time }) : t('history.unknownDate');
     document.querySelector('#checkin-emotions').textContent = labels;
     document.querySelector('#checkin-context').textContent = checkin.context_text ?? t('history.noContext');
-    document.querySelector('#checkin-answer').textContent = checkin.ai_response ?? t('history.noAnswer');
+    renderCheckinAnswer(checkin);
+    checkinRetryStatus.textContent = '';
+    checkinRetryError.hidden = true;
     button.focus();
     checkinDialog.showModal();
   });
@@ -424,11 +467,14 @@ historyStart.addEventListener('click', () => {
   startButton.click();
 });
 checkinDialog.addEventListener('click', event => {
-  if (event.target === checkinDialog) checkinDialog.close();
+  if (event.target === checkinDialog && !retryingSupport) checkinDialog.close();
+});
+checkinDialog.addEventListener('cancel', event => {
+  if (retryingSupport) event.preventDefault();
 });
 checkinDialog.addEventListener('close', () => {
   if (!checkinDialog.open) {
-    openedCheckinId = undefined;
+    openedCheckin = undefined;
     for (const field of checkinDialog.querySelectorAll('dd')) field.textContent = '';
   }
 });
