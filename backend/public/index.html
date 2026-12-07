@@ -30,6 +30,11 @@
         .history-table time { white-space: nowrap; }
         .history-table tbody tr { cursor: pointer; }
         .history-table tbody tr:hover { background: #f8fafc; }
+        .history-table input[type="checkbox"] { width: 1.1rem; height: 1.1rem; vertical-align: middle; }
+        .history-table .history-row-delete { padding: 4px; }
+        .history-delete-action { color: #9b2c2c; border-color: #c68a8a; }
+        .history-delete-action:disabled { opacity: .5; cursor: default; }
+        .history-delete-error { color: #9b2c2c; }
         .history-entry { border: 0; background: none; color: #2b6cb0; font: inherit; text-align: left; text-decoration: underline; overflow-wrap: anywhere; cursor: pointer; }
         .history-actions { display: flex; flex-wrap: wrap; gap: 12px; }
         .history-pagination { display: grid; gap: 8px; justify-items: center; }
@@ -373,12 +378,17 @@
     <section id="history-screen" class="content-section" hidden aria-labelledby="history-title">
         <h1 id="history-title" tabindex="-1" data-i18n="history.title">История чекинов</h1>
         <p id="history-status" role="status"></p>
+        <div id="history-selection" class="history-actions" hidden>
+            <button id="history-delete-selected" class="account-action history-delete-action" type="button"></button>
+        </div>
         <table class="history-table" aria-labelledby="history-title" hidden>
             <thead>
                 <tr>
+                    <th scope="col"><input id="history-select-all" type="checkbox" aria-label="Выбрать все на странице" data-i18n-aria-label="history.deletion.selectAll" disabled></th>
                     <th scope="col" data-i18n="history.date">Дата</th>
                     <th scope="col" data-i18n="history.time">Время</th>
                     <th scope="col" data-i18n="history.states">Состояния</th>
+                    <th scope="col" aria-label="Действия" data-i18n-aria-label="history.deletion.actions"></th>
                 </tr>
             </thead>
             <tbody id="history-entries"></tbody>
@@ -410,8 +420,20 @@
                 <dt data-i18n="history.answerLabel">Ответ Айки-утки</dt>
                 <dd id="checkin-answer"></dd>
             </dl>
-            <form method="dialog">
+            <form method="dialog" class="history-actions">
                 <button class="account-action" type="submit" data-i18n="history.close" autofocus>Закрыть</button>
+                <button id="checkin-delete" class="account-action history-delete-action" type="button" data-i18n="history.deletion.entry">Удалить запись</button>
+            </form>
+        </article>
+    </dialog>
+    <dialog id="history-delete-dialog" class="checkin-dialog" aria-labelledby="history-delete-title" aria-describedby="history-delete-message">
+        <article>
+            <h2 id="history-delete-title" data-i18n="history.deletion.title">Удаление из журнала</h2>
+            <p id="history-delete-message"></p>
+            <p id="history-delete-error" class="history-delete-error" role="alert" hidden></p>
+            <form id="history-delete-form" class="history-actions">
+                <button id="history-delete-cancel" class="account-action" type="button" data-i18n="history.deletion.cancel" autofocus>Оставить</button>
+                <button id="history-delete-confirm" class="account-action history-delete-action" type="submit" data-i18n="history.deletion.confirm">Удалить</button>
             </form>
         </article>
     </dialog>
@@ -431,6 +453,12 @@
         <span data-i18n="history.unknownDate">Дата и время неизвестны</span>
         <span data-i18n="history.noContext">Контекст не добавлен</span>
         <span data-i18n="history.noAnswer">Ответ Айки-утки для этого чекина не сохранился</span>
+        <span data-i18n="history.deletion.selectEntry">Выбрать чекин, {date}, {time}. {labels}</span>
+        <span data-i18n="history.deletion.removeEntry">Удалить чекин, {date}, {time}. {labels}</span>
+        <span data-i18n="history.deletion.selected">Удалить выбранные ({count})</span>
+        <span data-i18n="history.deletion.singleMessage">Убрать эту запись из журнала? Вернуть её не получится.</span>
+        <span data-i18n="history.deletion.bulkMessage">Убрать выбранные записи ({count})? Вернуть их не получится.</span>
+        <span data-i18n="history.deletion.pending">Удаляем…</span>
         <span data-i18n="history.pagination.page">Страница {page}</span>
         <span data-i18n="history.pagination.gap">…</span>
         <span data-i18n="history.pagination.summary">Всего {total} {records} на {totalPages} {pages}</span>
@@ -445,6 +473,7 @@
         <span data-i18n="errors.start">Не получилось начать чекин. Можно попробовать ещё раз.</span>
         <span data-i18n="errors.save">Не получилось сохранить чекин. Ваш текст и выбор здесь. Можно попробовать ещё раз.</span>
         <span data-i18n="errors.history">Не получилось загрузить историю. Можно попробовать ещё раз.</span>
+        <span data-i18n="errors.historyDelete">Не получилось удалить чекины. Можно попробовать ещё раз.</span>
         <span data-i18n="errors.logout">Не получилось выйти. Можно попробовать ещё раз.</span>
     </template>
     <script src="/app.js" defer></script>

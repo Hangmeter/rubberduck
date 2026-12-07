@@ -69,6 +69,9 @@ const historyButton = document.querySelector('#history-button');
 const historyStatus = document.querySelector('#history-status');
 const historyEntries = document.querySelector('#history-entries');
 const historyTable = historyEntries.closest('table');
+const historySelectAll = document.querySelector('#history-select-all');
+const historySelection = document.querySelector('#history-selection');
+const historyDeleteSelected = document.querySelector('#history-delete-selected');
 const historyPagination = document.querySelector('#history-pagination');
 const historyPrevious = document.querySelector('#history-previous');
 const historyNext = document.querySelector('#history-next');
@@ -77,6 +80,13 @@ const historyTotal = document.querySelector('#history-total');
 const historyStart = document.querySelector('#history-start');
 const historyRetry = document.querySelector('#history-retry');
 const checkinDialog = document.querySelector('#checkin-dialog');
+const checkinDelete = document.querySelector('#checkin-delete');
+const deleteDialog = document.querySelector('#history-delete-dialog');
+const deleteForm = document.querySelector('#history-delete-form');
+const deleteMessage = document.querySelector('#history-delete-message');
+const deleteError = document.querySelector('#history-delete-error');
+const deleteCancel = document.querySelector('#history-delete-cancel');
+const deleteConfirm = document.querySelector('#history-delete-confirm');
 const dateFormatter = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short' });
 const timeFormatter = new Intl.DateTimeFormat('ru-RU', { timeStyle: 'short' });
 const historyPlural = new Intl.PluralRules('ru-RU');
@@ -94,6 +104,9 @@ let draftScreen = null;
 let historyRequest;
 let historyPage = 1;
 let requestedHistoryPage = 1;
+let openedCheckinId;
+let pendingDeletion;
+let deleting = false;
 
 function showError(message) {
   error.textContent = message;
@@ -112,8 +125,10 @@ function showScreen(screen, focus = screen.querySelector('h1')) {
   if (screen !== historyScreen) {
     historyRequest?.abort();
     historyRequest = undefined;
+    if (deleteDialog.open) deleteDialog.close();
     if (checkinDialog.open) checkinDialog.close();
     historyEntries.replaceChildren();
+    updateHistorySelection();
     historyPagination.hidden = true;
   }
   for (const item of screens) item.hidden = item !== screen;
@@ -179,6 +194,85 @@ function handleCheckinError(err, message) {
   showError(message);
 }
 
+function updateHistorySelection() {
+  const total = historyEntries.querySelectorAll('input').length;
+  const count = historyEntries.querySelectorAll('input:checked').length;
+  historySelectAll.checked = total > 0 && count === total;
+  historySelectAll.indeterminate = count > 0 && count < total;
+  historySelectAll.disabled = total === 0;
+  historySelection.hidden = count === 0;
+  historyDeleteSelected.textContent = t('history.deletion.selected', { count: historyNumber.format(count) });
+}
+
+function confirmHistoryDeletion(ids, bulk = false) {
+  if (!profile || logoutButton.disabled || deleting || deleteDialog.open || !ids.length) return;
+  if (historyRequest) {
+    historyRequest.abort();
+    historyRequest = undefined;
+    historyStatus.textContent = '';
+  }
+  pendingDeletion = { ids, bulk };
+  deleteError.hidden = true;
+  deleteMessage.textContent = bulk
+    ? t('history.deletion.bulkMessage', { count: historyNumber.format(ids.length) })
+    : t('history.deletion.singleMessage');
+  deleteDialog.showModal();
+}
+
+historyEntries.addEventListener('change', updateHistorySelection);
+historySelectAll.addEventListener('change', () => {
+  for (const checkbox of historyEntries.querySelectorAll('input')) checkbox.checked = historySelectAll.checked;
+  updateHistorySelection();
+});
+historyDeleteSelected.addEventListener('click', () => {
+  const ids = Array.from(historyEntries.querySelectorAll('input:checked'), checkbox => Number(checkbox.value));
+  confirmHistoryDeletion(ids, true);
+});
+checkinDelete.addEventListener('click', () => {
+  if (openedCheckinId !== undefined) confirmHistoryDeletion([openedCheckinId]);
+});
+deleteCancel.addEventListener('click', () => deleteDialog.close());
+deleteDialog.addEventListener('cancel', event => {
+  if (deleting) event.preventDefault();
+});
+deleteDialog.addEventListener('click', event => {
+  if (event.target === deleteDialog && !deleting) deleteDialog.close();
+});
+deleteDialog.addEventListener('close', () => {
+  if (!deleteDialog.open) pendingDeletion = undefined;
+});
+deleteForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!pendingDeletion || deleting) return;
+  const { ids, bulk } = pendingDeletion;
+  deleting = deleteConfirm.disabled = deleteCancel.disabled = true;
+  deleteConfirm.textContent = t('history.deletion.pending');
+  deleteError.hidden = true;
+  try {
+    if (bulk) {
+      await post('/api/sessions/bulk-delete', { ids });
+    } else {
+      const response = await fetch(`/api/sessions/${ids[0]}`, { method: 'DELETE' });
+      if (!response.ok && response.status !== 404) {
+        throw Object.assign(new Error('deletion failed'), { status: response.status });
+      }
+    }
+    deleteDialog.close();
+    if (checkinDialog.open) checkinDialog.close();
+    document.querySelector('#history-title').focus({ preventScroll: true });
+    openHistory(historyPage);
+  } catch (err) {
+    if (err.status === 401) handleCheckinError(err);
+    else {
+      deleteError.textContent = t('errors.historyDelete');
+      deleteError.hidden = false;
+    }
+  } finally {
+    deleting = deleteConfirm.disabled = deleteCancel.disabled = false;
+    deleteConfirm.textContent = t('history.deletion.confirm');
+  }
+});
+
 function historyRow(checkin) {
   const timestamp = checkin.created_at ?? checkin.updated_at;
   const moment = timestamp ? new Date(timestamp) : null;
@@ -186,6 +280,12 @@ function historyRow(checkin) {
   const time = moment ? timeFormatter.format(moment) : t('history.missingValue');
   const labels = checkin.emotions.map(emotion => t(`states.${emotion}`) || emotion).join(t('history.emotionsSeparator'));
   const row = document.createElement('tr');
+  const selectionCell = row.insertCell();
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.value = checkin.id;
+  checkbox.setAttribute('aria-label', t('history.deletion.selectEntry', { date, time, labels }));
+  selectionCell.append(checkbox);
   for (const value of [date, time]) {
     const cell = row.insertCell();
     if (timestamp) {
@@ -203,7 +303,17 @@ function historyRow(checkin) {
   button.textContent = labels;
   button.setAttribute('aria-label', t('history.openEntry', { date, time, labels }));
   row.insertCell().append(button);
-  row.addEventListener('click', () => {
+  const deleteCell = row.insertCell();
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'account-action history-delete-action history-row-delete';
+  remove.textContent = t('history.deletion.confirm');
+  remove.setAttribute('aria-label', t('history.deletion.removeEntry', { date, time, labels }));
+  remove.addEventListener('click', () => confirmHistoryDeletion([checkin.id]));
+  deleteCell.append(remove);
+  row.addEventListener('click', event => {
+    if (selectionCell.contains(event.target) || deleteCell.contains(event.target)) return;
+    openedCheckinId = checkin.id;
     document.querySelector('#checkin-date').textContent = moment ? t('history.dateTime', { date, time }) : t('history.unknownDate');
     document.querySelector('#checkin-emotions').textContent = labels;
     document.querySelector('#checkin-context').textContent = checkin.context_text ?? t('history.noContext');
@@ -284,6 +394,7 @@ async function openHistory(page = 1) {
     if (historyRequest !== controller) return;
     if (result.total && result.page > result.totalPages) return openHistory(result.totalPages);
     historyEntries.replaceChildren(...result.sessions.map(historyRow));
+    updateHistorySelection();
     historyTable.hidden = !result.sessions.length;
     historyStart.hidden = Boolean(result.total);
     historyStatus.textContent = result.total ? '' : t('history.empty');
@@ -317,6 +428,7 @@ checkinDialog.addEventListener('click', event => {
 });
 checkinDialog.addEventListener('close', () => {
   if (!checkinDialog.open) {
+    openedCheckinId = undefined;
     for (const field of checkinDialog.querySelectorAll('dd')) field.textContent = '';
   }
 });

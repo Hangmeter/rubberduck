@@ -75,7 +75,7 @@ function sessionHash(request) {
 }
 
 function checkOrigin(request, reply) {
-  if (request.method === 'POST' && request.headers.origin && request.headers.origin !== callback?.origin) {
+  if (['POST', 'DELETE'].includes(request.method) && request.headers.origin && request.headers.origin !== callback?.origin) {
     return reply.code(403).send({ message: 'Запрос с другого сайта не поддерживается.' });
   }
 }
@@ -201,6 +201,8 @@ const emotions = [
   'ANXIETY', 'GUILT', 'SHAME', 'FATIGUE', 'CHAOS',
   'AVERSION', 'APATHY', 'IRRITATION', 'FROZEN', 'PERFECTIONISM',
 ];
+const sessionIdSchema = { type: 'integer', minimum: 1, maximum: 2147483647 };
+const sessionParamsSchema = { type: 'object', required: ['id'], properties: { id: sessionIdSchema } };
 
 const fallbackSupport = 'Айки-утка сейчас не смогла ответить, но ваш чекин сохранён. Если хочется, можно на минуту остановиться и почувствовать опору под ногами.';
 
@@ -281,6 +283,43 @@ fastify.post('/api/sessions', { preHandler: requireUser }, async (request, reply
   return reply.code(201).send(rows[0]);
 });
 
+fastify.delete('/api/sessions/:id', {
+  preHandler: requireUser,
+  schema: { params: sessionParamsSchema },
+}, async (request, reply) => {
+  // Условие по владельцу применяется к самому DELETE, а связи удаляются каскадно.
+  const { rowCount } = await pool.query(
+    'DELETE FROM sessions WHERE id = $1 AND user_id = $2 RETURNING id',
+    [request.params.id, request.user.id],
+  );
+  if (!rowCount) return reply.code(404).send({ message: 'Сессия не найдена' });
+  return reply.code(204).send();
+});
+
+fastify.post('/api/sessions/bulk-delete', {
+  async preValidation(request, reply) {
+    // Числа в JSON должны быть числами до стандартного преобразования типов Fastify.
+    const ids = request.body?.ids;
+    if (Array.isArray(ids) && ids.some(id => typeof id !== 'number')) {
+      return reply.code(400).send({ message: 'Идентификаторы чекинов должны быть целыми числами.' });
+    }
+  },
+  preHandler: requireUser,
+  schema: {
+    body: {
+      type: 'object',
+      required: ['ids'],
+      properties: { ids: { type: 'array', minItems: 1, maxItems: 50, uniqueItems: true, items: sessionIdSchema } },
+    },
+  },
+}, async request => {
+  const { rowCount } = await pool.query(
+    'DELETE FROM sessions WHERE user_id = $1 AND id = ANY($2::integer[]) RETURNING id',
+    [request.user.id, request.body.ids],
+  );
+  return { deletedCount: rowCount };
+});
+
 // JSON Schema проверяет выбор до обращения к БД; pg передаёт массив параметром.
 fastify.post('/api/sessions/:id/state', {
   async preValidation(request, reply) {
@@ -292,11 +331,7 @@ fastify.post('/api/sessions/:id/state', {
   },
   preHandler: requireUser,
   schema: {
-    params: {
-      type: 'object',
-      required: ['id'],
-      properties: { id: { type: 'integer', minimum: 1, maximum: 2147483647 } },
-    },
+    params: sessionParamsSchema,
     body: {
       type: 'object',
       required: ['emotions'],

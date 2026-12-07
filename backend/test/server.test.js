@@ -179,6 +179,67 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     assert.deepEqual(params, [user.id]);
   });
 
+  test('DELETE /api/sessions/:id удаляет только чекин текущего владельца', async () => {
+    authenticatedQuery((sql, params) => {
+      assert.match(sql, /DELETE FROM sessions WHERE id = \$1 AND user_id = \$2 RETURNING id/);
+      assert.equal(params[1], user.id);
+      return { rowCount: params[0] === 7 ? 1 : 0 };
+    });
+    const deleted = await fastify.inject({ method: 'DELETE', url: '/api/sessions/7', headers });
+    assert.equal(deleted.statusCode, 204);
+    assert.equal(deleted.body, '');
+    assert.deepEqual(query.mock.calls.at(-1).arguments[1], [7, user.id]);
+    const unavailable = await fastify.inject({ method: 'DELETE', url: '/api/sessions/8', headers });
+    assert.equal(unavailable.statusCode, 404);
+    assert.deepEqual(unavailable.json(), { message: 'Сессия не найдена' });
+  });
+
+  test('POST /api/sessions/bulk-delete считает только записи, удалённые у владельца', async () => {
+    authenticatedQuery((sql, params) => {
+      assert.match(sql, /DELETE FROM sessions WHERE user_id = \$1 AND id = ANY\(\$2::integer\[\]\) RETURNING id/);
+      assert.equal(params[0], user.id);
+      return { rowCount: params[1].includes(7) ? 1 : 0 };
+    });
+    for (const ids of [[7, 8, 9], [8, 9]]) {
+      const response = await fastify.inject({
+        method: 'POST', url: '/api/sessions/bulk-delete', headers, payload: { ids },
+      });
+      assert.equal(response.statusCode, 200);
+      assert.deepEqual(response.json(), { deletedCount: ids.includes(7) ? 1 : 0 });
+      assert.deepEqual(query.mock.calls.at(-1).arguments[1], [user.id, ids]);
+    }
+    assert.equal(query.mock.callCount(), 4);
+  });
+
+  test('маршруты удаления отклоняют недопустимые идентификаторы и массивы', async () => {
+    const uuid = '684fa340-1d3d-4acb-bef5-407227e09d84';
+    for (const id of ['0', '-1', '1.5', '2147483648', uuid, 'не-id']) {
+      const response = await fastify.inject({ method: 'DELETE', url: '/api/sessions/' + encodeURIComponent(id), headers });
+      assert.equal(response.statusCode, 400, id);
+    }
+    for (const payload of [
+      {}, { ids: [] }, { ids: [7, 7] }, { ids: [uuid] }, { ids: ['7'] },
+      { ids: [true] }, { ids: [null] }, { ids: [1.5] }, { ids: [2147483648] },
+      { ids: '7' }, { ids: Array.from({ length: 51 }, (_, i) => i + 1) },
+    ]) {
+      const response = await fastify.inject({ method: 'POST', url: '/api/sessions/bulk-delete', headers, payload });
+      assert.equal(response.statusCode, 400, JSON.stringify(payload));
+    }
+    assert.equal(query.mock.callCount(), 0);
+  });
+
+  test('удаление требует входа и отвергает запрос с другого сайта', async () => {
+    for (const request of [
+      { method: 'DELETE', url: '/api/sessions/7' },
+      { method: 'POST', url: '/api/sessions/bulk-delete', payload: { ids: [7] } },
+    ]) {
+      assert.equal((await fastify.inject(request)).statusCode, 401);
+      const crossOrigin = await fastify.inject({ ...request, headers: { ...headers, origin: 'https://other.example' } });
+      assert.equal(crossOrigin.statusCode, 403);
+    }
+    assert.equal(query.mock.callCount(), 0);
+  });
+
   test('сохранение состояний передаёт данные SQL-параметрами', async () => {
     // Текст с SQL-символами остаётся параметром и не попадает в строку запроса.
     const userText = "Тревожно; '); DROP TABLE sessions; --";

@@ -202,6 +202,79 @@ paths:
           $ref: '#/components/responses/ForbiddenOrigin'
         '500':
           $ref: '#/components/responses/ServerError'
+  /api/sessions/{id}:
+    delete:
+      summary: Удалить свой чекин
+      description: Вместе с чекином удаляются его состояния, инсайт и микро-действия.
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/DeletableSessionId'
+      responses:
+        '204':
+          description: Чекин удалён
+        '400':
+          $ref: '#/components/responses/InvalidSessionDeletion'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrigin'
+        '404':
+          description: Чекин отсутствует или принадлежит другому пользователю
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/sessions/bulk-delete:
+    post:
+      summary: Удалить несколько своих чекинов
+      description: >
+        Удаляются только записи текущего пользователя. Отсутствующие и чужие
+        записи не учитываются. Если подходящих записей нет, deletedCount равен 0.
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              properties:
+                ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  uniqueItems: true
+                  items:
+                    $ref: '#/components/schemas/DeletableSessionId'
+      responses:
+        '200':
+          description: Количество фактически удалённых чекинов
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deletedCount]
+                properties:
+                  deletedCount:
+                    type: integer
+                    minimum: 0
+                    maximum: 50
+        '400':
+          $ref: '#/components/responses/InvalidSessionDeletion'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrigin'
+        '500':
+          $ref: '#/components/responses/ServerError'
   /api/sessions/{id}/state:
     post:
       summary: Сохранить чекин и получить поддержку
@@ -297,6 +370,11 @@ components:
       name: __Host-aikiduck-session
       description: Cookie сессии на 7 дней с атрибутами Secure, HttpOnly и SameSite=Lax.
   schemas:
+    DeletableSessionId:
+      type: integer
+      format: int32
+      minimum: 1
+      maximum: 2147483647
     CheckinHistoryEntry:
       type: object
       required: [id, created_at, updated_at, emotions, context_text, ai_response]
@@ -350,6 +428,12 @@ components:
         message:
           type: string
   responses:
+    InvalidSessionDeletion:
+      description: Недопустимый идентификатор или список идентификаторов
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     AuthUnavailable:
       description: Вход через Google пока не настроен
       content:
