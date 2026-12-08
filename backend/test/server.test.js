@@ -82,6 +82,19 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     assert.equal(query.mock.callCount(), 0);
   });
 
+  test('журнал отдаёт навигацию и кнопки действий в нужном порядке', async () => {
+    const response = await fastify.inject({ method: 'GET', url: '/' });
+    const journal = response.body.match(/<section id="history-screen"[^>]*>([\s\S]*?)<\/section>/)?.[1];
+    assert.ok(journal);
+    const buttons = Array.from(journal.matchAll(/<button\b([^>]+)>/g), match => match[1]);
+    assert.match(buttons[0], /id="history-home"/);
+    assert.match(buttons[1], /id="history-start".*data-i18n="history.newEntry"/);
+    assert.match(buttons[2], /id="history-delete-selected".*data-i18n="history.deletion.selected".*\bdisabled\b/);
+    assert.doesNotMatch(buttons[2], /\bhidden\b/);
+    assert.ok(journal.indexOf(buttons[2]) < journal.indexOf('<table'));
+    assert.equal(query.mock.callCount(), 0);
+  });
+
   test('GET /api/health работает без обращения к БД', async () => {
     const response = await fastify.inject({ method: 'GET', url: '/api/health' });
     assert.equal(response.statusCode, 200);

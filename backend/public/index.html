@@ -48,6 +48,17 @@
         #checkin-retry-status:empty { position: absolute; }
         .history-entry { border: 0; background: none; color: #2b6cb0; font: inherit; text-align: left; text-decoration: underline; overflow-wrap: anywhere; cursor: pointer; }
         .history-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+        #history-home, #history-retry { align-self: flex-start; }
+        .history-toolbar {
+            align-self: flex-end;
+            display: grid;
+            grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+            gap: 8px;
+            width: min(100%, 23rem);
+        }
+        .history-toolbar .account-action { padding: 4px 6px; min-height: 44px; line-height: 1.1; }
+        .history-toolbar .account-action:disabled { opacity: .55; cursor: default; }
+        #history-delete-selected { font-variant-numeric: tabular-nums; }
         .history-pagination { display: grid; gap: 8px; justify-items: center; }
         .history-page-controls, .history-pages { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
         .history-pages { list-style: none; }
@@ -390,10 +401,12 @@
         <button id="home-button" class="account-action" type="button" data-i18n="saved.home">На главный экран</button>
     </section>
     <section id="history-screen" class="content-section" hidden aria-labelledby="history-title">
+        <button id="history-home" class="account-action" type="button" data-i18n="history.home">На главный экран</button>
         <h1 id="history-title" tabindex="-1" data-i18n="history.title">История чекинов</h1>
         <p id="history-status" role="status"></p>
-        <div id="history-selection" class="history-actions" hidden>
-            <button id="history-delete-selected" class="account-action history-delete-action" type="button"></button>
+        <div class="history-toolbar">
+            <button id="history-start" class="account-action" type="button" data-i18n="history.newEntry">Новая запись</button>
+            <button id="history-delete-selected" class="account-action history-delete-action" type="button" data-i18n="history.deletion.selected" disabled>Удалить выбранные ({count})</button>
         </div>
         <table class="history-table" aria-labelledby="history-title" hidden>
             <thead>
@@ -415,11 +428,7 @@
             </div>
             <p id="history-total" role="status"></p>
         </nav>
-        <div class="history-actions">
-            <button id="history-start" class="account-action" type="button" data-i18n="history.start" hidden>К чекину</button>
-            <button id="history-retry" class="account-action" type="button" data-i18n="history.retry" hidden>Попробовать ещё раз</button>
-            <button id="history-home" class="account-action" type="button" data-i18n="history.home">На главный экран</button>
-        </div>
+        <button id="history-retry" class="account-action" type="button" data-i18n="history.retry" hidden>Попробовать ещё раз</button>
     </section>
     <dialog id="checkin-dialog" class="checkin-dialog" aria-labelledby="checkin-title">
         <article>
@@ -490,7 +499,6 @@
         <span data-i18n="errors.retryAiConflict">Чекин мог измениться или ответ ещё готовится. Можно обновить историю чуть позже.</span>
         <span data-i18n="history.deletion.selectEntry">Выбрать чекин, {date}, {time}. {labels}</span>
         <span data-i18n="history.deletion.removeEntry">Удалить чекин, {date}, {time}. {labels}</span>
-        <span data-i18n="history.deletion.selected">Удалить выбранные ({count})</span>
         <span data-i18n="history.deletion.singleMessage">Убрать эту запись из журнала? Вернуть её не получится.</span>
         <span data-i18n="history.deletion.bulkMessage">Убрать выбранные записи ({count})? Вернуть их не получится.</span>
         <span data-i18n="history.deletion.pending">Удаляем…</span>

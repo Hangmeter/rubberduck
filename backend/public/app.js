@@ -72,7 +72,6 @@ const historyStatus = document.querySelector('#history-status');
 const historyEntries = document.querySelector('#history-entries');
 const historyTable = historyEntries.closest('table');
 const historySelectAll = document.querySelector('#history-select-all');
-const historySelection = document.querySelector('#history-selection');
 const historyDeleteSelected = document.querySelector('#history-delete-selected');
 const historyPagination = document.querySelector('#history-pagination');
 const historyPrevious = document.querySelector('#history-previous');
@@ -80,6 +79,7 @@ const historyNext = document.querySelector('#history-next');
 const historyPages = document.querySelector('#history-pages');
 const historyTotal = document.querySelector('#history-total');
 const historyStart = document.querySelector('#history-start');
+const historyHome = document.querySelector('#history-home');
 const historyRetry = document.querySelector('#history-retry');
 const checkinDialog = document.querySelector('#checkin-dialog');
 const checkinAnswer = document.querySelector('#checkin-answer');
@@ -151,7 +151,7 @@ function showScreen(screen, focus = screen.querySelector('h1')) {
   focus.focus();
 }
 
-function resetCheckin() {
+function clearCheckin() {
   sessionId = undefined;
   draftScreen = null;
   form.reset();
@@ -159,6 +159,10 @@ function resetCheckin() {
   supportAnswer.textContent = '';
   supportPanels.replaceChildren();
   updateSelection();
+}
+
+function resetCheckin() {
+  clearCheckin();
   showScreen(welcomeScreen, startButton);
 }
 
@@ -217,7 +221,7 @@ function updateHistorySelection() {
   historySelectAll.checked = total > 0 && count === total;
   historySelectAll.indeterminate = count > 0 && count < total;
   historySelectAll.disabled = total === 0;
-  historySelection.hidden = count === 0;
+  historyDeleteSelected.disabled = count === 0;
   historyDeleteSelected.textContent = t('history.deletion.selected', { count: historyNumber.format(count) });
 }
 
@@ -518,7 +522,7 @@ async function openHistory(page = 1) {
   historyRequest = controller;
   requestedHistoryPage = page;
   error.hidden = true;
-  historyStart.hidden = historyRetry.hidden = true;
+  historyRetry.hidden = true;
   historyStatus.textContent = t('history.loading');
   if (historyScreen.hidden) {
     historyTable.hidden = true;
@@ -534,7 +538,6 @@ async function openHistory(page = 1) {
     historyEntries.replaceChildren(...result.sessions.map(historyRow));
     updateHistorySelection();
     historyTable.hidden = !result.sessions.length;
-    historyStart.hidden = Boolean(result.total);
     historyStatus.textContent = result.total ? '' : t('history.empty');
     renderHistoryPagination(result);
   } catch (err) {
@@ -554,13 +557,8 @@ historyButton.addEventListener('click', () => openHistory());
 historyRetry.addEventListener('click', () => openHistory(requestedHistoryPage));
 historyPrevious.addEventListener('click', () => openHistory(historyPage - 1));
 historyNext.addEventListener('click', () => openHistory(historyPage + 1));
-document.querySelector('#history-home').addEventListener('click', () => {
-  showScreen(welcomeScreen, startButton);
-});
-historyStart.addEventListener('click', () => {
-  showScreen(welcomeScreen, startButton);
-  startButton.click();
-});
+historyHome.addEventListener('click', () => showScreen(welcomeScreen, startButton));
+historyStart.addEventListener('click', () => startCheckin(true));
 checkinDialog.addEventListener('click', event => {
   if (event.target === checkinDialog && !retryingSupport) checkinDialog.close();
 });
@@ -596,16 +594,17 @@ logoutButton.addEventListener('click', async () => {
   }
 });
 
-startButton.addEventListener('click', async () => {
-  if (!profile) return;
+async function startCheckin(newEntry = false) {
+  if (!profile || logoutButton.disabled) return;
   error.hidden = true;
-  if (draftScreen) {
+  if (!newEntry && draftScreen) {
     showScreen(draftScreen);
     return;
   }
-  startButton.disabled = logoutButton.disabled = historyButton.disabled = true;
+  startButton.disabled = historyStart.disabled = historyHome.disabled = logoutButton.disabled = historyButton.disabled = true;
   try {
     const session = await sendJson('/api/sessions', {});
+    if (newEntry) clearCheckin();
     sessionId = session.id;
     draftScreen = stateScreen;
     showScreen(draftScreen);
@@ -613,9 +612,11 @@ startButton.addEventListener('click', async () => {
     handleCheckinError(err, t('errors.start'));
   } finally {
     startButton.disabled = !profile;
-    logoutButton.disabled = historyButton.disabled = false;
+    historyStart.disabled = historyHome.disabled = logoutButton.disabled = historyButton.disabled = false;
   }
-});
+}
+
+startButton.addEventListener('click', () => startCheckin());
 
 form.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -670,5 +671,6 @@ contextForm.addEventListener('submit', async (event) => {
 
 loadLocalization().then(() => {
   updateSelection();
+  updateHistorySelection();
   return loadProfile();
 });
