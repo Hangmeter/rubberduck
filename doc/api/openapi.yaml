@@ -275,13 +275,69 @@ paths:
           $ref: '#/components/responses/ForbiddenOrigin'
         '500':
           $ref: '#/components/responses/ServerError'
+  /api/sessions/{id}/choice:
+    patch:
+      summary: Сохранить выбранный вариант ответа Айки-утки
+      description: >
+        Допускается точное совпадение с одним из трёх сохранённых вариантов
+        текущего ответа. Пауза сохраняется наравне с другими вариантами.
+        Повторный запрос с допустимым вариантом записывает переданный выбор.
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [choice]
+              properties:
+                choice:
+                  type: string
+                  minLength: 1
+                  description: Полный текст выбранного варианта.
+      responses:
+        '200':
+          description: Выбор сохранён
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [selected_choice]
+                properties:
+                  selected_choice:
+                    type: string
+        '400':
+          description: Некорректный id, отсутствует сохранённый структурированный ответ или переданного варианта нет в ответе
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrigin'
+        '404':
+          description: Чекин отсутствует или не принадлежит текущему пользователю
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/ServerError'
   /api/sessions/{id}/retry-ai:
     post:
       summary: Повторно получить ответ Айки-утки
       description: >
         Повтор доступен для завершённого чекина текущего пользователя,
-        у которого ai_response равен null. В DeepSeek отправляются
-        сохранённые состояния и контекст.
+        у которого ai_response и ai_response_structured равны null.
+        В DeepSeek отправляются сохранённые состояния и контекст.
       security:
         - SessionCookie: []
       parameters:
@@ -297,10 +353,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [ai_response]
+                required: [ai_response_structured]
                 properties:
-                  ai_response:
-                    type: string
+                  ai_response_structured:
+                    $ref: '#/components/schemas/StructuredAiResponse'
         '400':
           description: Некорректный идентификатор
           content:
@@ -324,7 +380,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '502':
-          description: DeepSeek недоступен или не вернул полный ответ. Чекин остаётся без ответа.
+          description: DeepSeek недоступен или не вернул валидный структурированный ответ. Чекин остаётся без ответа.
           content:
             application/json:
               schema:
@@ -339,10 +395,11 @@ paths:
         состояния и user_text и обновляет updated_at. Если context_text
         отсутствует, прежний контекст сохраняется. null, пустая строка или
         строка только из пробельных символов очищают контекст.
-        После записи DeepSeek получает маркеры и непустой контекст текущего
-        запроса. Бэкенд добавляет системный промпт из серверного ресурса
-        backend/prompts/deepseek-api-system.md. При недоступности генерации чекин сохраняется, а ответ
-        содержит ai_response со значением null и резервное support_message.
+        DeepSeek получает сохранённые маркеры и непустой контекст. Бэкенд
+        добавляет системный промпт из backend/prompts/deepseek-api-system.md
+        и ожидает JSON. При недоступности DeepSeek или невалидном ответе
+        сохраняется четырёхслойный резервный ответ. Обновление состояний
+        сбрасывает прежний ответ и выбранный вариант.
       security:
         - SessionCookie: []
       parameters:
@@ -382,7 +439,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [session_id, emotions, user_text, context_text, ai_response]
+                required: [session_id, emotions, user_text, context_text, ai_response, ai_response_structured]
                 properties:
                   session_id:
                     type: integer
@@ -396,10 +453,14 @@ paths:
                   ai_response:
                     type: string
                     nullable: true
-                    description: Сохранённый ответ Айки-утки. При отсутствии ответа возвращается null.
-                  support_message:
-                    type: string
-                    description: Резервное сообщение. Присутствует, когда ai_response равен null.
+                    description: Поле прежнего текстового формата. Для новой версии чекина равно null.
+                  ai_response_structured:
+                    description: Сохранённый четырёхслойный ответ. Возвращается null, если сохранить ответ для этой версии не удалось.
+                    oneOf:
+                      - $ref: '#/components/schemas/StructuredAiResponse'
+                      - type: object
+                        nullable: true
+                        enum: [null]
         '400':
           description: Некорректный id, массив состояний или текст
           content:
@@ -431,9 +492,34 @@ components:
       format: int32
       minimum: 1
       maximum: 2147483647
+    StructuredAiResponse:
+      type: object
+      required: [validation, mechanism_insight, therapeutic_explanation, choices]
+      properties:
+        validation:
+          type: string
+          minLength: 1
+          description: Контейнирование и признание эмоции.
+        mechanism_insight:
+          type: string
+          minLength: 1
+          description: Осознание защитной функции прокрастинации.
+        therapeutic_explanation:
+          type: string
+          minLength: 1
+          description: Расколдовывание и объяснение терапевтического механизма.
+        choices:
+          type: array
+          minItems: 3
+          maxItems: 3
+          uniqueItems: true
+          description: Три равноправных варианта. Один из них предлагает осознанную паузу.
+          items:
+            type: string
+            minLength: 1
     CheckinHistoryEntry:
       type: object
-      required: [id, created_at, updated_at, emotions, context_text, ai_response]
+      required: [id, created_at, updated_at, emotions, context_text, ai_response, ai_response_structured, selected_choice]
       properties:
         id:
           type: integer
@@ -453,6 +539,17 @@ components:
         ai_response:
           type: string
           nullable: true
+          description: Ответ в прежнем текстовом формате.
+        ai_response_structured:
+          oneOf:
+            - $ref: '#/components/schemas/StructuredAiResponse'
+            - type: object
+              nullable: true
+              enum: [null]
+        selected_choice:
+          type: string
+          nullable: true
+          description: Сохранённый выбор пользователя.
     Profile:
       type: object
       required: [id, email, name, avatar_url]

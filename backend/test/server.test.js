@@ -12,6 +12,13 @@ Object.assign(process.env, {
 });
 const fastify = require('../server');
 const { pool } = fastify;
+const { support: { fallback } } = require('../public/locales/ru.json');
+const answer = {
+  validation: 'Похоже, вам тревожно.',
+  mechanism_insight: 'Откладывание может снизить напряжение.',
+  therapeutic_explanation: 'Можно начать с посильного шага и заметить, что меняется.',
+  choices: ['Открыть черновик', 'Записать первый шаг', 'Сделать паузу'],
+};
 const promptPath = join(__dirname, '..', 'prompts', 'deepseek-api-system.md');
 const user = { id: 4, email: 'aikiduck@example.test', name: 'Aikiduck', avatar_url: null };
 const cookie = '__Host-aikiduck-session=' + 'A'.repeat(43);
@@ -34,6 +41,12 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
       }
       return handle(sql, params);
     });
+  }
+
+  function mockState(checkin, structuredAnswer = fallback) {
+    authenticatedQuery(sql => sql.includes('WITH checkin AS')
+      ? { rows: [{ ...checkin, version: '12' }] }
+      : { rows: [{ ai_response_structured: structuredAnswer }] });
   }
 
   beforeEach(() => {
@@ -112,20 +125,34 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
       emotions: ['ANXIETY', 'CHAOS'],
       context_text: 'Пока трудно начать.',
       ai_response: null,
+      ai_response_structured: answer,
+      selected_choice: answer.choices[2],
+    }, {
+      total: '24',
+      id: 6,
+      created_at: null,
+      updated_at: null,
+      emotions: ['FATIGUE'],
+      context_text: null,
+      ai_response: 'Старый текстовый ответ',
+      ai_response_structured: null,
+      selected_choice: null,
     }];
     authenticatedQuery(() => ({ rows: entries }));
     const response = await fastify.inject({ method: 'GET', url: '/api/sessions?user_id=99', headers });
     assert.equal(response.statusCode, 200);
     assert.equal(response.headers['cache-control'], 'no-store');
-    const { total, ...entry } = entries[0];
     assert.deepEqual(response.json(), {
-      sessions: [{ ...entry, created_at: '2026-12-05T19:00:00.000Z', updated_at: '2026-12-05T19:15:00.000Z' }],
+      sessions: entries.map(({ total, created_at, updated_at, ...entry }) => ({
+        ...entry, created_at: created_at?.toISOString() ?? null, updated_at: updated_at?.toISOString() ?? null,
+      })),
       total: 24, page: 1, limit: 10, totalPages: 3,
     });
     assert.equal(query.mock.callCount(), 2);
     const [sql, params] = query.mock.calls[1].arguments;
     assert.match(sql, /JOIN session_states AS ss ON ss.session_id = s.id/);
     assert.match(sql, /WHERE s.user_id = \$1/);
+    assert.match(sql, /s.ai_response, s.ai_response_structured, s.selected_choice/);
     assert.match(sql, /ORDER BY created_at DESC NULLS LAST, id DESC/);
     assert.match(sql, /LIMIT \$3 OFFSET \(\(\$2::bigint - 1\) \* \$3::bigint\)/);
     assert.deepEqual(params, [user.id, 1, 10]);
@@ -245,19 +272,20 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     const userText = "Тревожно; '); DROP TABLE sessions; --";
     const context = "Мысли скачут.\nТрудно начать задачу с названием 'Черновик'.";
     const saved = { session_id: 7, emotions: ['ANXIETY', 'CHAOS'], user_text: userText, context_text: context };
-    authenticatedQuery(() => ({ rows: [saved] }));
+    mockState(saved);
     const response = await fastify.inject({
       method: 'POST', url: '/api/sessions/7/state', headers,
       payload: { emotions: ['ANXIETY', 'CHAOS'], user_text: userText, context_text: context },
     });
     assert.equal(response.statusCode, 200);
-    const { ai_response, support_message, ...checkin } = response.json();
+    const { ai_response, ai_response_structured, ...checkin } = response.json();
     assert.deepEqual(checkin, saved);
     assert.equal(ai_response, null);
-    assert.match(support_message, /чекин сохранён/);
-    assert.equal(query.mock.callCount(), 2);
+    assert.deepEqual(ai_response_structured, fallback);
+    assert.equal(query.mock.callCount(), 3);
     const [sql, params] = query.mock.calls[1].arguments;
     assert.equal(typeof sql, 'string');
+    assert.match(sql, /ai_response = NULL, ai_response_structured = NULL, selected_choice = NULL/);
     assert.match(sql, /INSERT INTO session_states/);
     assert.match(sql, /WHERE id = \$1 AND user_id = \$4/);
     assert.match(sql, /SELECT id, \$2::emotion_type\[\], \$3 FROM checkin/);
@@ -266,19 +294,19 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     assert.equal(sql.includes(context), false);
   });
 
-  test('без ключа сохраняются маркеры, а клиент получает резервное сообщение', async () => {
+  test('без ключа сохраняются маркеры и четырёхслойный резервный ответ', async () => {
     const provider = mock.method(globalThis, 'fetch', async () => { throw new Error('Неожиданный вызов DeepSeek'); });
     const saved = { session_id: 7, emotions: ['FROZEN'], user_text: '', context_text: null };
-    authenticatedQuery(() => ({ rows: [saved] }));
+    mockState(saved);
     const response = await fastify.inject({
       method: 'POST', url: '/api/sessions/7/state', headers,
       payload: { emotions: ['FROZEN'], context_text: '  \n' },
     });
     assert.equal(response.statusCode, 200);
-    const { ai_response, support_message, ...checkin } = response.json();
+    const { ai_response, ai_response_structured, ...checkin } = response.json();
     assert.deepEqual(checkin, saved);
     assert.equal(ai_response, null);
-    assert.match(support_message, /чекин сохранён/);
+    assert.deepEqual(ai_response_structured, fallback);
     assert.equal(provider.mock.callCount(), 0);
     assert.deepEqual(query.mock.calls[1].arguments[1], [7, ['FROZEN'], '', user.id, null, true]);
   });
@@ -294,27 +322,25 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
   test('DeepSeek получает маркеры и контекст, а сгенерированный ответ сохраняется', async () => {
     process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
     const context = 'Трудно открыть черновик.';
-    const answer = 'Похоже, вам сейчас тревожно.\n\nЕсли хочется, можно открыть черновик на одну минуту.';
     const saved = { session_id: 7, emotions: ['ANXIETY'], user_text: '', context_text: context };
-    authenticatedQuery(sql => {
-      if (sql.includes('WITH checkin AS')) return { rows: [{ ...saved, version: '12' }] };
-      return { rowCount: 1, rows: [{ ai_response: answer }] };
-    });
+    mockState(saved, answer);
+    const content = JSON.stringify({ ...answer, validation: `  ${answer.validation}  `, extra: 'Лишнее поле' });
     const provider = mock.method(globalThis, 'fetch', async () =>
-      Response.json({ choices: [{ message: { content: answer } }] }));
+      Response.json({ choices: [{ message: { content } }] }));
     const response = await fastify.inject({
       method: 'POST', url: '/api/sessions/7/state', headers,
       payload: { emotions: ['ANXIETY'], context_text: context },
     });
     assert.equal(response.statusCode, 200);
-    assert.deepEqual(response.json(), { ...saved, ai_response: answer });
+    assert.deepEqual(response.json(), { ...saved, ai_response: null, ai_response_structured: answer });
     assert.equal(provider.mock.callCount(), 1);
     const [url, options] = provider.mock.calls[0].arguments;
     assert.equal(url, 'https://api.deepseek.com/chat/completions');
     assert.equal(options.method, 'POST');
     assert.equal(options.headers.Authorization, 'Bearer mock-deepseek-key');
     assert.ok(options.signal instanceof AbortSignal);
-    const { model, messages } = JSON.parse(options.body);
+    const { model, response_format, messages } = JSON.parse(options.body);
+    assert.deepEqual(response_format, { type: 'json_object' });
     assert.equal(model, 'deepseek-flash');
     assert.equal(messages[0].role, 'system');
     assert.equal(messages[0].content, readFileSync(promptPath, 'utf8').trim());
@@ -322,32 +348,31 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     assert.deepEqual(JSON.parse(messages[1].content), { emotions: ['ANXIETY'], context_text: context });
     assert.equal(query.mock.callCount(), 3);
     const [sql, params] = query.mock.calls[2].arguments;
-    assert.match(sql, /UPDATE sessions SET ai_response = \$3/);
+    assert.match(sql, /UPDATE sessions SET ai_response_structured = \$3::jsonb/);
     assert.match(sql, /xmin::text = \$4/);
     assert.deepEqual(params, [7, user.id, answer, '12']);
   });
 
   test('повтор использует сохранённые маркеры и контекст и записывает ответ той же версии', async () => {
     process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
-    const answer = 'Можно мягко прислушаться к своим ощущениям.';
-    const checkin = { ai_response: null, context_text: 'Сохранённый контекст', emotions: ['ANXIETY'], version: '19' };
+    const checkin = { ai_response: null, ai_response_structured: null, context_text: 'Сохранённый контекст', emotions: ['ANXIETY'], version: '19' };
     authenticatedQuery(sql => sql.includes('SELECT s.ai_response')
       ? { rows: [checkin] }
-      : { rows: [{ ai_response: answer }], rowCount: 1 });
+      : { rows: [{ ai_response_structured: answer }], rowCount: 1 });
     const provider = mock.method(globalThis, 'fetch', async () =>
-      Response.json({ choices: [{ message: { content: answer } }] }));
+      Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] }));
     const response = await fastify.inject({
       method: 'POST', url: '/api/sessions/7/retry-ai', headers,
       payload: { context_text: 'Подмена из запроса', emotions: ['SHAME'] },
     });
     assert.equal(response.statusCode, 200);
-    assert.deepEqual(response.json(), { ai_response: answer });
+    assert.deepEqual(response.json(), { ai_response_structured: answer });
     const [select, selectParams] = query.mock.calls[1].arguments;
     assert.match(select, /JOIN session_states AS ss ON ss.session_id = s.id/);
     assert.match(select, /WHERE s.id = \$1 AND s.user_id = \$2/);
     assert.deepEqual(selectParams, [7, user.id]);
     const [update, updateParams] = query.mock.calls[2].arguments;
-    assert.match(update, /WHERE id = \$1 AND user_id = \$2 AND xmin::text = \$4 AND ai_response IS NULL/);
+    assert.match(update, /WHERE id = \$1 AND user_id = \$2 AND xmin::text = \$4\s+AND ai_response IS NULL AND ai_response_structured IS NULL/);
     assert.deepEqual(updateParams, [7, user.id, answer, '19']);
     assert.equal(provider.mock.callCount(), 1);
     const [, options] = provider.mock.calls[0].arguments;
@@ -359,7 +384,7 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
   test('повтор при ошибке DeepSeek возвращает 502 и не затирает сохранённый чекин', async () => {
     process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
     authenticatedQuery(() => ({ rows: [{
-      ai_response: null, context_text: null, emotions: ['FROZEN'], version: '19',
+      ai_response: null, ai_response_structured: null, context_text: null, emotions: ['FROZEN'], version: '19',
     }] }));
     const provider = mock.method(globalThis, 'fetch', async () => { throw new DOMException('Timeout', 'TimeoutError'); });
     for (let i = 0; i < 2; i++) {
@@ -375,15 +400,17 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
     authenticatedQuery((_, [id, userId]) => {
       assert.equal(userId, user.id);
-      return { rows: id === 7 ? [{ ai_response: 'Сохранённый ответ' }] : [] };
+      if (id === 7) return { rows: [{ ai_response: 'Сохранённый ответ', ai_response_structured: null }] };
+      if (id === 9) return { rows: [{ ai_response: null, ai_response_structured: answer }] };
+      return { rows: [] };
     });
     const provider = mock.method(globalThis, 'fetch', async () => { throw new Error('Неожиданный вызов DeepSeek'); });
-    for (const [id, status] of [[7, 409], [8, 404]]) {
+    for (const [id, status] of [[7, 409], [8, 404], [9, 409]]) {
       const response = await fastify.inject({ method: 'POST', url: `/api/sessions/${id}/retry-ai`, headers });
       assert.equal(response.statusCode, status);
     }
     assert.equal(provider.mock.callCount(), 0);
-    assert.equal(query.mock.callCount(), 4);
+    assert.equal(query.mock.callCount(), 6);
   });
 
   test('повтор защищён авторизацией и проверяет идентификатор чекина', async () => {
@@ -398,29 +425,83 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     assert.equal(query.mock.callCount(), 0);
   });
 
-  test('ошибка или пустой ответ DeepSeek не отменяет сохранённый чекин', async () => {
+  test('при ошибке или невалидном JSON DeepSeek сохраняется четырёхслойный резервный ответ', async () => {
     process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
-    authenticatedQuery(() => ({ rows: [{
-      session_id: 7, emotions: ['FROZEN'], user_text: '', context_text: null, version: '12',
-    }] }));
+    const checkin = { session_id: 7, emotions: ['FROZEN'], user_text: '', context_text: null };
+    mockState(checkin);
     const provider = mock.method(globalThis, 'fetch');
-    for (const fail of [
+    const invalid = [
+      '   ',
+      '{',
+      'null',
+      JSON.stringify({ ...answer, validation: undefined }),
+      JSON.stringify({ ...answer, mechanism_insight: 2 }),
+      JSON.stringify({ ...answer, therapeutic_explanation: '   ' }),
+      JSON.stringify({ ...answer, choices: answer.choices.slice(0, 2) }),
+      JSON.stringify({ ...answer, choices: [...answer.choices, 'Четвёртый'] }),
+      JSON.stringify({ ...answer, choices: ['Шаг', 'Шаг ', 'Пауза'] }),
+      JSON.stringify({ ...answer, choices: ['Шаг', false, 'Пауза'] }),
+      JSON.stringify({ ...answer, validation: 'Текст\0' }),
+      JSON.stringify({ ...answer, validation: '\uD800' }),
+    ];
+    const failures = [
       async () => new Response(null, { status: 429 }),
       async () => { throw new DOMException('Timeout', 'TimeoutError'); },
-      async () => Response.json({ choices: [{ message: { content: '   ' } }] }),
-    ]) {
+      async () => Response.json({ choices: [{
+        finish_reason: 'length', message: { content: JSON.stringify(answer) },
+      }] }),
+      ...invalid.map(content => async () => Response.json({ choices: [{ message: { content } }] })),
+    ];
+    for (const fail of failures) {
       provider.mock.mockImplementation(fail);
       const response = await fastify.inject({
         method: 'POST', url: '/api/sessions/7/state', headers, payload: { emotions: ['FROZEN'] },
       });
       assert.equal(response.statusCode, 200);
-      assert.equal(response.json().ai_response, null);
-      assert.match(response.json().support_message, /чекин сохранён/);
+      assert.deepEqual(response.json(), { ...checkin, ai_response: null, ai_response_structured: fallback });
+      assert.deepEqual(query.mock.calls.at(-1).arguments[1], [7, user.id, fallback, '12']);
     }
-    assert.equal(query.mock.callCount(), 6);
-    assert.equal(provider.mock.callCount(), 3);
+    assert.equal(provider.mock.callCount(), failures.length);
     const { messages } = JSON.parse(provider.mock.calls[0].arguments[1].body);
     assert.deepEqual(JSON.parse(messages[1].content), { emotions: ['FROZEN'] });
+    assert.equal(fallback.choices.length, 3);
+  });
+
+  test('выбор сохраняется параметризованным запросом с проверкой владельца и вариантов ответа', async () => {
+    const choice = answer.choices[2];
+    authenticatedQuery(() => ({ rows: [{ selected_choice: choice }] }));
+    const response = await fastify.inject({
+      method: 'PATCH', url: '/api/sessions/7/choice', headers, payload: { choice },
+    });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.json(), { selected_choice: choice });
+    const [sql, params] = query.mock.calls[1].arguments;
+    assert.match(sql, /UPDATE sessions SET selected_choice = \$3/);
+    assert.match(sql, /WHERE id = \$1 AND user_id = \$2 AND \(ai_response_structured->'choices'\) \? \$3::text/);
+    assert.deepEqual(params, [7, user.id, choice]);
+  });
+
+  test('выбор отклоняется для чужого чекина и для варианта вне сохранённого ответа', async () => {
+    authenticatedQuery((_, [id]) => ({ rows: id === 7 ? [{ selected_choice: null }] : [] }));
+    for (const [id, status] of [[7, 400], [8, 404]]) {
+      const response = await fastify.inject({
+        method: 'PATCH', url: `/api/sessions/${id}/choice`, headers, payload: { choice: 'Другой вариант' },
+      });
+      assert.equal(response.statusCode, status);
+    }
+  });
+
+  test('выбор требует входа, корректного id, своего origin и непустой строки', async () => {
+    const request = { method: 'PATCH', url: '/api/sessions/7/choice', payload: { choice: answer.choices[2] } };
+    assert.equal((await fastify.inject(request)).statusCode, 401);
+    assert.equal((await fastify.inject({
+      ...request, headers: { ...headers, origin: 'https://other.example' },
+    })).statusCode, 403);
+    assert.equal((await fastify.inject({ ...request, headers, url: '/api/sessions/0/choice' })).statusCode, 400);
+    for (const choice of [undefined, null, 42, ['Пауза'], '', '   ', 'пауза\0']) {
+      assert.equal((await fastify.inject({ ...request, headers, payload: { choice } })).statusCode, 400);
+    }
+    assert.equal(query.mock.callCount(), 0);
   });
 
   test('слишком длинный контекст и значения другого типа отклоняются без записи в БД', async () => {

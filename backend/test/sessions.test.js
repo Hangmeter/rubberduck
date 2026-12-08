@@ -2,6 +2,7 @@ const { test, before, after, mock } = require('node:test');
 const { randomUUID } = require('node:crypto');
 const assert = require('node:assert/strict');
 const { Pool } = require('pg');
+const { support: { fallback } } = require('../public/locales/ru.json');
 if (!process.env.DATABASE_URL) throw new Error('Укажите DATABASE_URL отдельной тестовой базы');
 delete process.env.DEEPSEEK_API_KEY;
 Object.assign(process.env, {
@@ -61,6 +62,7 @@ test('чекин сохраняется в PostgreSQL и повторный за
   ids.push(id);
   const text = "Не могу начать; '); DROP TABLE sessions; --";
   const url = `/api/sessions/${id}/state`;
+  const choiceUrl = `/api/sessions/${id}/choice`;
   const context = '  Кажется, мысли разбегаются.\n'.padEnd(4000, 'я');
   let response = await app.inject({ method: 'POST', url, headers, payload: {
     emotions: ['ANXIETY', 'CHAOS', 'GUILT', 'FATIGUE'], user_text: text, context_text: context,
@@ -68,6 +70,18 @@ test('чекин сохраняется в PostgreSQL и повторный за
   assert.equal(response.statusCode, 200);
   assert.equal(response.json().user_text, text);
   assert.equal(response.json().context_text, context);
+  assert.deepEqual(response.json().ai_response_structured, fallback);
+  const choice = fallback.choices[2];
+  const choose = (headers, choice) => app.inject({ method: 'PATCH', url: choiceUrl, headers, payload: { choice } });
+  assert.equal((await choose(otherHeaders, choice)).statusCode, 404);
+  assert.equal((await choose(headers, 'Другой вариант')).statusCode, 400);
+  const selected = await choose(headers, choice);
+  assert.equal(selected.statusCode, 200);
+  assert.deepEqual(selected.json(), { selected_choice: choice });
+  const history = await app.inject({ url: '/api/sessions', headers });
+  const entry = history.json().sessions.find(entry => entry.id === id);
+  assert.deepEqual(entry.ai_response_structured, fallback);
+  assert.equal(entry.selected_choice, choice);
   let result = await db.query('SELECT emotion::text[] AS emotion, user_text FROM session_states WHERE session_id = $1', [id]);
   assert.deepEqual(result.rows[0].emotion, ['ANXIETY', 'CHAOS', 'GUILT', 'FATIGUE']);
   assert.equal(result.rows[0].user_text, text);
@@ -78,8 +92,8 @@ test('чекин сохраняется в PostgreSQL и повторный за
   assert.equal(response.json().context_text, context);
   result = await db.query('SELECT count(*)::int AS count FROM session_states WHERE session_id = $1', [id]);
   assert.equal(result.rows[0].count, 1);
-  const owner = await db.query('SELECT user_id FROM sessions WHERE id = $1', [id]);
-  assert.equal(owner.rows[0].user_id, users[0]);
+  const owner = await db.query('SELECT user_id, selected_choice FROM sessions WHERE id = $1', [id]);
+  assert.deepEqual(owner.rows[0], { user_id: users[0], selected_choice: null });
   const foreign = await app.inject({
     method: 'POST', url, headers: otherHeaders, payload: { emotions: ['SHAME'], context_text: null },
   });
@@ -107,6 +121,7 @@ test('ответ запоздавшего запроса не перезапис
   let finishEarlier;
   const earlierStarted = new Promise(resolve => { providerStarted = resolve; });
   const earlierResponse = new Promise(resolve => { finishEarlier = resolve; });
+  const newAnswer = { ...fallback, validation: 'Ответ на новый контекст' };
   t.mock.method(globalThis, 'fetch', async (_, options) => {
     const { messages } = JSON.parse(options.body);
     const { context_text } = JSON.parse(messages[1].content);
@@ -114,7 +129,7 @@ test('ответ запоздавшего запроса не перезапис
       providerStarted();
       return earlierResponse;
     }
-    return Response.json({ choices: [{ message: { content: 'Ответ на новый контекст' } }] });
+    return Response.json({ choices: [{ message: { content: JSON.stringify(newAnswer) } }] });
   });
   const save = context_text => app.inject({
     method: 'POST', url: `/api/sessions/${id}/state`, headers,
@@ -126,14 +141,14 @@ test('ответ запоздавшего запроса не перезапис
     await Promise.race([earlierStarted, earlier.then(() => assert.fail('DeepSeek не вызван'))]);
     const newer = await save('Новый вариант');
     assert.equal(newer.statusCode, 200);
-    assert.equal(newer.json().ai_response, 'Ответ на новый контекст');
+    assert.deepEqual(newer.json().ai_response_structured, newAnswer);
   } finally {
-    finishEarlier(Response.json({ choices: [{ message: { content: 'Старый ответ' } }] }));
+    finishEarlier(Response.json({ choices: [{ message: { content: JSON.stringify(fallback) } }] }));
     await earlier;
   }
-  assert.equal((await earlier).json().ai_response, null);
-  const { rows } = await db.query('SELECT context_text, ai_response FROM sessions WHERE id = $1', [id]);
-  assert.deepEqual(rows[0], { context_text: 'Новый вариант', ai_response: 'Ответ на новый контекст' });
+  assert.equal((await earlier).json().ai_response_structured, null);
+  const { rows } = await db.query('SELECT context_text, ai_response_structured FROM sessions WHERE id = $1', [id]);
+  assert.deepEqual(rows[0], { context_text: 'Новый вариант', ai_response_structured: newAnswer });
 });
 
 test('JSON Schema отклоняет некорректный выбор до записи в базу', async () => {

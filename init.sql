@@ -37,7 +37,9 @@ CREATE TABLE sessions (
     user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     context_text TEXT NULL,
-    ai_response TEXT NULL
+    ai_response TEXT NULL,
+    ai_response_structured JSONB NULL,
+    selected_choice TEXT NULL
 );
 
 CREATE INDEX idx_sessions_user ON sessions(user_id);

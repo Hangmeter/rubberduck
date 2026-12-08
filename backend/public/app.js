@@ -58,6 +58,8 @@ const contextInput = document.querySelector('#context-text');
 const supportButton = document.querySelector('#support-button');
 const supportStatus = document.querySelector('#support-status');
 const supportAnswer = document.querySelector('#support-answer');
+const supportPanels = document.querySelector('#support-panels');
+const homeButton = document.querySelector('#home-button');
 const backButton = document.querySelector('#back-button');
 const welcomeScreen = document.querySelector('#welcome-screen');
 const stateScreen = document.querySelector('#state-screen');
@@ -81,6 +83,7 @@ const historyStart = document.querySelector('#history-start');
 const historyRetry = document.querySelector('#history-retry');
 const checkinDialog = document.querySelector('#checkin-dialog');
 const checkinAnswer = document.querySelector('#checkin-answer');
+const checkinSupportPanels = document.querySelector('#checkin-support-panels');
 const checkinClose = document.querySelector('#checkin-close');
 const checkinRetry = document.querySelector('#checkin-retry-ai');
 const checkinRetryStatus = document.querySelector('#checkin-retry-status');
@@ -154,6 +157,7 @@ function resetCheckin() {
   form.reset();
   contextForm.reset();
   supportAnswer.textContent = '';
+  supportPanels.replaceChildren();
   updateSelection();
   showScreen(welcomeScreen, startButton);
 }
@@ -186,9 +190,9 @@ function updateSelection() {
 }
 options.addEventListener('change', updateSelection);
 
-async function post(url, body) {
+async function sendJson(url, body, method = 'POST') {
   const response = await fetch(url, {
-    method: 'POST',
+    method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
@@ -259,7 +263,7 @@ deleteForm.addEventListener('submit', async event => {
   deleteError.hidden = true;
   try {
     if (bulk) {
-      await post('/api/sessions/bulk-delete', { ids });
+      await sendJson('/api/sessions/bulk-delete', { ids });
     } else {
       const response = await fetch(`/api/sessions/${ids[0]}`, { method: 'DELETE' });
       if (!response.ok && response.status !== 404) {
@@ -282,21 +286,112 @@ deleteForm.addEventListener('submit', async event => {
   }
 });
 
+function renderSupport(target, answer) {
+  target.hidden = !answer;
+  target.replaceChildren();
+  if (!answer) return;
+
+  for (const field of ['validation', 'mechanism_insight', 'therapeutic_explanation', 'choices']) {
+    const panel = document.createElement('section');
+    panel.setAttribute('class', 'support-panel');
+    const title = document.createElement('h3');
+    title.textContent = t(`support.${field}`);
+    panel.append(title);
+    target.append(panel);
+    if (field === 'choices') return panel;
+    const text = document.createElement('p');
+    text.textContent = answer[field];
+    panel.append(text);
+  }
+}
+
+function renderChoiceForm(panel, checkin) {
+  const form = document.createElement('form');
+  form.setAttribute('class', 'support-choice');
+  const select = document.createElement('select');
+  select.setAttribute('aria-label', t('support.choices'));
+  select.setAttribute('required', '');
+  const placeholder = document.createElement('option');
+  placeholder.setAttribute('value', '');
+  placeholder.setAttribute('disabled', '');
+  placeholder.setAttribute('selected', '');
+  placeholder.textContent = t('support.choose');
+  select.append(placeholder);
+  for (const choice of checkin.ai_response_structured.choices) {
+    const option = document.createElement('option');
+    option.setAttribute('value', choice);
+    option.textContent = choice;
+    select.append(option);
+  }
+  const submit = document.createElement('button');
+  submit.setAttribute('class', 'account-action');
+  submit.setAttribute('type', 'submit');
+  submit.textContent = t('support.save');
+  submit.disabled = true;
+  const status = document.createElement('p');
+  status.setAttribute('role', 'status');
+  status.setAttribute('tabindex', '-1');
+  form.append(select, submit, status);
+  panel.append(form);
+
+  select.addEventListener('change', () => {
+    submit.disabled = !select.value;
+    status.textContent = '';
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!profile || logoutButton.disabled || submit.disabled || !select.value) return;
+    const choice = select.value;
+    select.disabled = submit.disabled = homeButton.disabled = historyButton.disabled = logoutButton.disabled = true;
+    status.textContent = t('support.saving');
+    try {
+      await sendJson(`/api/sessions/${checkin.session_id}/choice`, { choice }, 'PATCH');
+      status.textContent = t('support.saved');
+      status.focus();
+    } catch (err) {
+      if (err.status === 401) handleCheckinError(err);
+      else {
+        status.textContent = t('support.saveError');
+        select.disabled = submit.disabled = false;
+        submit.focus();
+      }
+    } finally {
+      homeButton.disabled = historyButton.disabled = logoutButton.disabled = false;
+    }
+  });
+}
+
 function renderCheckinAnswer(checkin) {
-  checkinAnswer.textContent = checkin.ai_response ?? t('history.noAnswer');
-  checkinRetry.hidden = checkin.ai_response !== null;
+  const answer = checkin.ai_response_structured;
+  const panel = renderSupport(checkinSupportPanels, answer);
+  checkinAnswer.hidden = Boolean(answer);
+  checkinAnswer.textContent = answer ? '' : checkin.ai_response ?? t('history.noAnswer');
+  checkinRetry.hidden = Boolean(answer) || checkin.ai_response != null;
+  if (!panel) return;
+
+  const choices = document.createElement('ul');
+  for (const choice of answer.choices) {
+    const item = document.createElement('li');
+    item.textContent = choice;
+    choices.append(item);
+  }
+  const selected = document.createElement('p');
+  selected.textContent = checkin.selected_choice
+    ? t('support.selected', { choice: checkin.selected_choice })
+    : t('support.notSelected');
+  panel.append(choices, selected);
 }
 
 checkinRetry.addEventListener('click', async () => {
   const checkin = openedCheckin;
-  if (!checkin || checkin.ai_response !== null || retryingSupport) return;
+  if (!checkin || checkinRetry.hidden || retryingSupport) return;
   retryingSupport = checkinRetry.disabled = checkinClose.disabled = checkinDelete.disabled = true;
   checkinRetryStatus.textContent = t('history.retryAi.loading');
   checkinRetryError.hidden = true;
   try {
-    const result = await post(`/api/sessions/${checkin.id}/retry-ai`, {});
+    const result = await sendJson(`/api/sessions/${checkin.id}/retry-ai`, {});
     // Строка журнала и диалог используют одну запись, поэтому повторное открытие покажет новый ответ.
-    checkin.ai_response = result.ai_response;
+    checkin.ai_response_structured = result.ai_response_structured;
     renderCheckinAnswer(checkin);
     checkinRetryStatus.textContent = t('history.retryAi.ready');
   } catch (err) {
@@ -475,7 +570,11 @@ checkinDialog.addEventListener('cancel', event => {
 checkinDialog.addEventListener('close', () => {
   if (!checkinDialog.open) {
     openedCheckin = undefined;
-    for (const field of checkinDialog.querySelectorAll('dd')) field.textContent = '';
+    for (const id of ['checkin-date', 'checkin-emotions', 'checkin-context']) {
+      document.getElementById(id).textContent = '';
+    }
+    checkinAnswer.textContent = '';
+    checkinSupportPanels.replaceChildren();
   }
 });
 
@@ -483,7 +582,7 @@ logoutButton.addEventListener('click', async () => {
   historyButton.disabled = logoutButton.disabled = startButton.disabled = nextButton.disabled = supportButton.disabled = true;
   error.hidden = true;
   try {
-    await post('/api/auth/logout', {});
+    await sendJson('/api/auth/logout', {});
     showProfile(null);
     resetCheckin();
     login.focus();
@@ -506,7 +605,7 @@ startButton.addEventListener('click', async () => {
   }
   startButton.disabled = logoutButton.disabled = historyButton.disabled = true;
   try {
-    const session = await post('/api/sessions', {});
+    const session = await sendJson('/api/sessions', {});
     sessionId = session.id;
     draftScreen = stateScreen;
     showScreen(draftScreen);
@@ -533,7 +632,7 @@ backButton.addEventListener('click', () => {
   showScreen(draftScreen);
 });
 
-document.querySelector('#home-button').addEventListener('click', () => {
+homeButton.addEventListener('click', () => {
   resetCheckin();
   startButton.focus();
 });
@@ -549,8 +648,11 @@ contextForm.addEventListener('submit', async (event) => {
   updateSelection();
   error.hidden = true;
   try {
-    const checkin = await post(`/api/sessions/${sessionId}/state`, { emotions, context_text: contextInput.value });
-    supportAnswer.textContent = checkin.ai_response ?? t('saved.fallback');
+    const checkin = await sendJson(`/api/sessions/${sessionId}/state`, { emotions, context_text: contextInput.value });
+    const panel = renderSupport(supportPanels, checkin.ai_response_structured);
+    supportAnswer.hidden = Boolean(panel);
+    supportAnswer.textContent = panel ? '' : checkin.ai_response ?? t('saved.fallback');
+    if (panel) renderChoiceForm(panel, checkin);
     draftScreen = null;
     form.reset();
     contextForm.reset();
