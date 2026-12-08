@@ -75,7 +75,7 @@ function sessionHash(request) {
 }
 
 function checkOrigin(request, reply) {
-  if (['POST', 'DELETE'].includes(request.method) && request.headers.origin && request.headers.origin !== callback?.origin) {
+  if (['POST', 'PATCH', 'DELETE'].includes(request.method) && request.headers.origin && request.headers.origin !== callback?.origin) {
     return reply.code(403).send({ message: 'Запрос с другого сайта не поддерживается.' });
   }
 }
@@ -204,7 +204,7 @@ const emotions = [
 const sessionIdSchema = { type: 'integer', minimum: 1, maximum: 2147483647 };
 const sessionParamsSchema = { type: 'object', required: ['id'], properties: { id: sessionIdSchema } };
 
-const fallbackSupport = 'Айки-утка сейчас не смогла ответить, но ваш чекин сохранён. Если хочется, можно на минуту остановиться и почувствовать опору под ногами.';
+const { support: { fallback: fallbackSupport } } = require('./public/locales/ru.json');
 const activeSupportRetries = new Set();
 
 async function generateSupport(emotions, context, log) {
@@ -220,7 +220,8 @@ async function generateSupport(emotions, context, log) {
       body: JSON.stringify({
         model: 'deepseek-flash',
         thinking: { type: 'disabled' },
-        max_tokens: 600,
+        max_tokens: 800,
+        response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: supportPrompt },
           { role: 'user', content: JSON.stringify(checkin) },
@@ -232,8 +233,24 @@ async function generateSupport(emotions, context, log) {
     if (response.ok) {
       const choice = (await response.json()).choices?.[0];
       const content = choice?.message?.content;
-      if (choice?.finish_reason !== 'length' && typeof content === 'string' &&
-          content.trim() && !content.includes('\0')) return content.trim();
+      if (choice?.finish_reason !== 'length' && typeof content === 'string') {
+        const answer = JSON.parse(content);
+        if (answer && typeof answer === 'object' && !Array.isArray(answer)) {
+          const { validation, mechanism_insight, therapeutic_explanation, choices } = answer;
+          if (Array.isArray(choices) && choices.length === 3 &&
+              [validation, mechanism_insight, therapeutic_explanation, ...choices].every(isSupportText)) {
+            const options = choices.map(option => option.trim());
+            if (new Set(options).size === 3) {
+              return {
+                validation: validation.trim(),
+                mechanism_insight: mechanism_insight.trim(),
+                therapeutic_explanation: therapeutic_explanation.trim(),
+                choices: options,
+              };
+            }
+          }
+        }
+      }
     }
     log.warn({ status: response.status }, 'DeepSeek не вернул полный ответ');
   } catch {
@@ -242,14 +259,19 @@ async function generateSupport(emotions, context, log) {
   return null;
 }
 
+function isSupportText(value) {
+  return typeof value === 'string' && value.trim() && !/[\0\uD800-\uDFFF]/u.test(value);
+}
+
 async function saveSupport(id, userId, answer, version) {
   // Ответ можно записать только в ту версию чекина, для которой он был запрошен.
   const { rows } = await pool.query(`
-    UPDATE sessions SET ai_response = $3
-    WHERE id = $1 AND user_id = $2 AND xmin::text = $4 AND ai_response IS NULL
-    RETURNING ai_response
+    UPDATE sessions SET ai_response_structured = $3::jsonb
+    WHERE id = $1 AND user_id = $2 AND xmin::text = $4
+      AND ai_response IS NULL AND ai_response_structured IS NULL
+    RETURNING ai_response_structured
   `, [id, userId, answer, version]);
-  return rows[0]?.ai_response;
+  return rows[0]?.ai_response_structured;
 }
 
 fastify.post('/api/sessions/:id/retry-ai', {
@@ -266,19 +288,22 @@ fastify.post('/api/sessions/:id/retry-ai', {
   activeSupportRetries.add(retryKey);
   try {
     const { rows: [checkin] } = await pool.query(`
-      SELECT s.ai_response, s.context_text, s.xmin::text AS version, ss.emotion::text[] AS emotions
+      SELECT s.ai_response, s.ai_response_structured, s.context_text, s.xmin::text AS version,
+             ss.emotion::text[] AS emotions
       FROM sessions AS s JOIN session_states AS ss ON ss.session_id = s.id
       WHERE s.id = $1 AND s.user_id = $2
     `, [id, userId]);
     if (!checkin) return reply.code(404).send({ message: 'Сессия не найдена' });
-    if (checkin.ai_response !== null) return reply.code(409).send({ message: 'Ответ уже сохранён.' });
+    if (checkin.ai_response !== null || checkin.ai_response_structured !== null) {
+      return reply.code(409).send({ message: 'Ответ уже сохранён.' });
+    }
 
     const answer = await generateSupport(checkin.emotions, checkin.context_text, request.log);
     if (!answer) return reply.code(502).send({ message: 'Айки-утка пока не смогла ответить. Можно попробовать позже.' });
 
     const saved = await saveSupport(id, userId, answer, checkin.version);
     if (!saved) return reply.code(409).send({ message: 'Чекин изменился во время подготовки ответа.' });
-    return { ai_response: saved };
+    return { ai_response_structured: saved };
   } finally {
     activeSupportRetries.delete(retryKey);
   }
@@ -301,7 +326,7 @@ fastify.get('/api/sessions', {
   const { rows } = await pool.query(`
     WITH completed AS NOT MATERIALIZED (
       SELECT s.id, s.created_at, ss.updated_at, ss.emotion::text[] AS emotions,
-             s.context_text, s.ai_response
+             s.context_text, s.ai_response, s.ai_response_structured, s.selected_choice
       FROM sessions AS s
       JOIN session_states AS ss ON ss.session_id = s.id
       WHERE s.user_id = $1
@@ -363,6 +388,42 @@ fastify.post('/api/sessions/bulk-delete', {
   return { deletedCount: rowCount };
 });
 
+fastify.patch('/api/sessions/:id/choice', {
+  async preValidation(request, reply) {
+    if (!isSupportText(request.body?.choice)) {
+      return reply.code(400).send({ message: 'Выберите один из вариантов ответа.' });
+    }
+  },
+  preHandler: requireUser,
+  schema: {
+    params: sessionParamsSchema,
+    body: {
+      type: 'object',
+      required: ['choice'],
+      properties: { choice: { type: 'string' } },
+    },
+  },
+}, async (request, reply) => {
+  const { id } = request.params;
+  const { choice } = request.body;
+  // Сверяем вариант с текущим ответом прямо при записи, даже если чекин меняется параллельно.
+  const { rows: [owned] } = await pool.query(`
+    WITH saved AS (
+      UPDATE sessions SET selected_choice = $3
+      WHERE id = $1 AND user_id = $2 AND (ai_response_structured->'choices') ? $3::text
+      RETURNING selected_choice
+    )
+    SELECT saved.selected_choice FROM sessions
+    LEFT JOIN saved ON true
+    WHERE sessions.id = $1 AND sessions.user_id = $2
+  `, [id, request.user.id, choice]);
+  if (!owned) return reply.code(404).send({ message: 'Сессия не найдена' });
+  if (owned.selected_choice === null) {
+    return reply.code(400).send({ message: 'Выберите один из вариантов ответа.' });
+  }
+  return owned;
+});
+
 // JSON Schema проверяет выбор до обращения к БД; pg передаёт массив параметром.
 fastify.post('/api/sessions/:id/state', {
   async preValidation(request, reply) {
@@ -399,7 +460,7 @@ fastify.post('/api/sessions/:id/state', {
       WITH checkin AS (
         UPDATE sessions
         SET context_text = CASE WHEN $6::boolean THEN $5::text ELSE context_text END,
-            ai_response = NULL
+            ai_response = NULL, ai_response_structured = NULL, selected_choice = NULL
         WHERE id = $1 AND user_id = $4
         RETURNING id, context_text, xmin::text AS version
       ), saved_state AS (
@@ -415,16 +476,14 @@ fastify.post('/api/sessions/:id/state', {
     `, [id, selected, user_text, request.user.id, context, context_text !== undefined]);
   if (!rows.length) return reply.code(404).send({ message: 'Сессия не найдена' });
   const { version, ...checkin } = rows[0];
-  const answer = await generateSupport(checkin.emotions, context, request.log);
-  if (answer) {
-    try {
-      const saved = await saveSupport(id, request.user.id, answer, version);
-      if (saved) return { ...checkin, ai_response: saved };
-    } catch (err) {
-      request.log.warn({ code: err.code }, 'Не удалось сохранить ответ Айки-утки');
-    }
+  const answer = await generateSupport(checkin.emotions, checkin.context_text, request.log) ?? fallbackSupport;
+  let saved;
+  try {
+    saved = await saveSupport(id, request.user.id, answer, version);
+  } catch (err) {
+    request.log.warn({ code: err.code }, 'Не удалось сохранить ответ Айки-утки');
   }
-  return { ...checkin, ai_response: null, support_message: fallbackSupport };
+  return { ...checkin, ai_response: null, ai_response_structured: saved ?? null };
 });
 
 // Не возвращаем клиенту SQL и детали подключения при ошибках базы данных.
