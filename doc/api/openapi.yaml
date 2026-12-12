@@ -568,6 +568,10 @@ components:
           nullable: true
     Emotions:
       type: array
+      description: >
+        Коды состояний. Форма новых чекинов предлагает девять вариантов.
+        AVERSION по-прежнему поддерживается для совместимости с сохранёнными
+        записями и клиентами API.
       minItems: 1
       maxItems: 4
       uniqueItems: true
