@@ -13,12 +13,13 @@ Object.assign(process.env, {
 const fastify = require('../server');
 const { pool } = fastify;
 const { support: { fallback } } = require('../public/locales/ru.json');
-const answer = {
+const legacyAnswer = {
   validation: 'Похоже, вам тревожно.',
   mechanism_insight: 'Откладывание может снизить напряжение.',
   therapeutic_explanation: 'Можно начать с посильного шага и заметить, что меняется.',
   choices: ['Открыть черновик', 'Записать первый шаг', 'Сделать паузу'],
 };
+const answer = { ...legacyAnswer, invitation: 'Если захотите, можем вместе наметить посильный план.' };
 const promptPath = join(__dirname, '..', 'prompts', 'deepseek-api-system.md');
 const user = { id: 4, email: 'aikiduck@example.test', name: 'Aikiduck', avatar_url: null };
 const cookie = '__Host-aikiduck-session=' + 'A'.repeat(43);
@@ -160,10 +161,20 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
       context_text: 'Пока трудно начать.',
       ai_response: null,
       ai_response_structured: answer,
-      selected_choice: answer.choices[2],
+      selected_choice: null,
     }, {
       total: '24',
       id: 6,
+      created_at: new Date('2026-12-04T19:00:00Z'),
+      updated_at: null,
+      emotions: ['FROZEN'],
+      context_text: null,
+      ai_response: null,
+      ai_response_structured: legacyAnswer,
+      selected_choice: legacyAnswer.choices[2],
+    }, {
+      total: '24',
+      id: 5,
       created_at: null,
       updated_at: null,
       emotions: ['AVERSION'],
@@ -349,6 +360,7 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     const prompt = readFileSync(promptPath, 'utf8').trim();
     assert.ok(prompt.length > 0);
     assert.match(prompt, /\bAikiduck\b/);
+    assert.match(prompt, /"invitation": строка, 25–40 слов/);
     const response = await fastify.inject({ method: 'GET', url: '/prompts/deepseek-api-system.md' });
     assert.equal(response.statusCode, 404);
   });
@@ -358,7 +370,7 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     const context = 'Трудно открыть черновик.';
     const saved = { session_id: 7, emotions: ['ANXIETY'], user_text: '', context_text: context };
     mockState(saved, answer);
-    const content = JSON.stringify({ ...answer, validation: `  ${answer.validation}  `, extra: 'Лишнее поле' });
+    const content = JSON.stringify({ ...answer, invitation: `  ${answer.invitation}  `, extra: 'Лишнее поле' });
     const provider = mock.method(globalThis, 'fetch', async () =>
       Response.json({ choices: [{ message: { content } }] }));
     const response = await fastify.inject({
@@ -459,7 +471,7 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     assert.equal(query.mock.callCount(), 0);
   });
 
-  test('при ошибке или невалидном JSON DeepSeek сохраняется четырёхслойный резервный ответ', async () => {
+  test('при ошибке или невалидном JSON DeepSeek сохраняется резервный ответ с приглашением', async () => {
     process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
     const checkin = { session_id: 7, emotions: ['FROZEN'], user_text: '', context_text: null };
     mockState(checkin);
@@ -471,6 +483,10 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
       JSON.stringify({ ...answer, validation: undefined }),
       JSON.stringify({ ...answer, mechanism_insight: 2 }),
       JSON.stringify({ ...answer, therapeutic_explanation: '   ' }),
+      JSON.stringify(legacyAnswer),
+      JSON.stringify({ ...answer, invitation: '   ' }),
+      JSON.stringify({ ...answer, invitation: ['Выберите удобный формат'] }),
+      JSON.stringify({ ...answer, invitation: null }),
       JSON.stringify({ ...answer, choices: answer.choices.slice(0, 2) }),
       JSON.stringify({ ...answer, choices: [...answer.choices, 'Четвёртый'] }),
       JSON.stringify({ ...answer, choices: ['Шаг', 'Шаг ', 'Пауза'] }),
@@ -499,6 +515,7 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     const { messages } = JSON.parse(provider.mock.calls[0].arguments[1].body);
     assert.deepEqual(JSON.parse(messages[1].content), { emotions: ['FROZEN'] });
     assert.equal(fallback.choices.length, 3);
+    assert.ok(fallback.invitation.trim());
   });
 
   test('выбор сохраняется параметризованным запросом с проверкой владельца и вариантов ответа', async () => {
