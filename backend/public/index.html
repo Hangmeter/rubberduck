@@ -19,18 +19,8 @@
         .context-form { display: grid; gap: 12px; }
         .context-form textarea { width: 100%; min-height: 12rem; resize: vertical; padding: 12px; border: 1px solid #718096; border-radius: 12px; color: inherit; font: inherit; }
         .context-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
-        .support-card { background: #f8fafc; border: 1px solid #cbd5e0; border-radius: 16px; padding: 20px; }
-        .support-card p { margin-top: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
-        .support-panels, .support-choice { display: grid; gap: 12px; }
-        .support-panel { min-width: 0; padding: 14px; border: 1px solid #cbd5e0; border-radius: 12px; background: #fff; }
-        .support-panel h3 { font-size: 1rem; }
-        .support-panel p, .support-panel li { white-space: pre-wrap; overflow-wrap: anywhere; }
-        .support-panel ul { padding-inline-start: 1.25rem; }
-        .support-choice { margin-top: 8px; justify-items: start; }
-        .support-choice select { width: 100%; min-width: 0; padding: 8px; color: inherit; font: inherit; border: 1px solid #718096; border-radius: 8px; }
-        .support-choice button:disabled { opacity: .55; cursor: default; }
-        .support-choice p { margin: 0; }
-        .support-choice p:empty { position: absolute; }
+        .support-answer { display: grid; gap: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+        #support-title { margin-bottom: 10px; }
         #support-status:empty { position: absolute; }
         .account-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; padding: 14px 20px; }
         #account-name { overflow-wrap: anywhere; }
@@ -70,8 +60,6 @@
         .checkin-dialog::backdrop { background: rgb(26 32 44 / 55%); }
         .checkin-dialog article { display: grid; gap: 16px; padding: 20px; }
         .checkin-dialog dd { white-space: pre-wrap; overflow-wrap: anywhere; }
-        .checkin-dialog .checkin-support { white-space: normal; }
-        #checkin-answer { white-space: pre-wrap; }
         .checkin-dialog dt { font-weight: 600; }
         .checkin-dialog dd + dt { margin-top: 12px; }
         /* Базовые стили */
@@ -397,10 +385,9 @@
     </section>
     <section id="saved-screen" class="content-section" hidden aria-labelledby="saved-title">
         <h1 id="saved-title" tabindex="-1" data-i18n="saved.title">Чекин сохранён</h1>
-        <article class="support-card" aria-labelledby="support-title">
+        <article aria-labelledby="support-title">
             <h2 id="support-title" data-i18n="saved.answerTitle">Ответ Айки-утки</h2>
-            <p id="support-answer" hidden></p>
-            <div id="support-panels" class="support-panels" hidden></div>
+            <div id="support-answer" class="support-answer"></div>
         </article>
         <button id="home-button" class="account-action" type="button" data-i18n="saved.home">На главный экран</button>
     </section>
@@ -445,10 +432,7 @@
                 <dt data-i18n="history.contextLabel">Ваш контекст</dt>
                 <dd id="checkin-context"></dd>
                 <dt data-i18n="history.answerLabel">Ответ Айки-утки</dt>
-                <dd class="checkin-support">
-                    <span id="checkin-answer"></span>
-                    <div id="checkin-support-panels" class="support-panels" hidden></div>
-                </dd>
+                <dd id="checkin-answer" class="support-answer"></dd>
             </dl>
             <p id="checkin-retry-status" role="status"></p>
             <p id="checkin-retry-error" class="history-dialog-error" role="alert" hidden></p>
@@ -474,17 +458,7 @@
     </main>
     <template id="locale-fallback">
         <span data-i18n="states.AVERSION">Не хочется заниматься этой задачей / скука</span>
-        <span data-i18n="support.validation">Контейнирование</span>
-        <span data-i18n="support.mechanism_insight">Осознание</span>
-        <span data-i18n="support.therapeutic_explanation">Расколдовывание</span>
-        <span data-i18n="support.choices">Свобода выбора</span>
-        <span data-i18n="support.choose">Выбери дальнейший шаг или осознанную паузу...</span>
-        <span data-i18n="support.save">Сохранить выбор</span>
-        <span data-i18n="support.saving">Сохраняем ваш выбор…</span>
-        <span data-i18n="support.saved">Выбор сохранён. Чекин засчитан, ваш ритм сохранён.</span>
-        <span data-i18n="support.saveError">Пока не получилось сохранить выбор. Можно попробовать ещё раз.</span>
         <span data-i18n="support.selected">Ваш выбор: {choice}</span>
-        <span data-i18n="support.notSelected">Выбор пока не сохранён.</span>
         <span data-i18n="account.signedIn">Вы вошли как {name}</span>
         <span data-i18n="state.counter">Выбрано: {count} из {max}</span>
         <span data-i18n="context.loading">Айки-утка прислушивается к вашему состоянию…</span>

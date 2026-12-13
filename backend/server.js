@@ -220,7 +220,7 @@ async function generateSupport(emotions, context, log) {
       body: JSON.stringify({
         model: 'deepseek-flash',
         thinking: { type: 'disabled' },
-        max_tokens: 800,
+        max_tokens: 1200,
         response_format: { type: 'json_object' },
         messages: [
           { role: 'system', content: supportPrompt },
@@ -236,9 +236,9 @@ async function generateSupport(emotions, context, log) {
       if (choice?.finish_reason !== 'length' && typeof content === 'string') {
         const answer = JSON.parse(content);
         if (answer && typeof answer === 'object' && !Array.isArray(answer)) {
-          const { validation, mechanism_insight, therapeutic_explanation, choices } = answer;
+          const { validation, mechanism_insight, therapeutic_explanation, choices, invitation } = answer;
           if (Array.isArray(choices) && choices.length === 3 &&
-              [validation, mechanism_insight, therapeutic_explanation, ...choices].every(isSupportText)) {
+              [validation, mechanism_insight, therapeutic_explanation, invitation, ...choices].every(isSupportText)) {
             const options = choices.map(option => option.trim());
             if (new Set(options).size === 3) {
               return {
@@ -246,6 +246,7 @@ async function generateSupport(emotions, context, log) {
                 mechanism_insight: mechanism_insight.trim(),
                 therapeutic_explanation: therapeutic_explanation.trim(),
                 choices: options,
+                invitation: invitation.trim(),
               };
             }
           }

@@ -279,7 +279,8 @@ paths:
     patch:
       summary: Сохранить выбранный вариант ответа Айки-утки
       description: >
-        Допускается точное совпадение с одним из трёх сохранённых вариантов
+        Эндпоинт сохранён для совместимости с клиентами API. Текущий
+        веб-интерфейс показывает варианты текстом. Допускается точное совпадение с одним из трёх сохранённых вариантов
         текущего ответа. Пауза сохраняется наравне с другими вариантами.
         Повторный запрос с допустимым вариантом записывает переданный выбор.
       security:
@@ -356,7 +357,7 @@ paths:
                 required: [ai_response_structured]
                 properties:
                   ai_response_structured:
-                    $ref: '#/components/schemas/StructuredAiResponse'
+                    $ref: '#/components/schemas/NewStructuredAiResponse'
         '400':
           description: Некорректный идентификатор
           content:
@@ -398,7 +399,7 @@ paths:
         DeepSeek получает сохранённые маркеры и непустой контекст. Бэкенд
         добавляет системный промпт из backend/prompts/deepseek-api-system.md
         и ожидает JSON. При недоступности DeepSeek или невалидном ответе
-        сохраняется четырёхслойный резервный ответ. Обновление состояний
+        сохраняется резервный ответ из пяти полей. Обновление состояний
         сбрасывает прежний ответ и выбранный вариант.
       security:
         - SessionCookie: []
@@ -455,9 +456,9 @@ paths:
                     nullable: true
                     description: Поле прежнего текстового формата. Для новой версии чекина равно null.
                   ai_response_structured:
-                    description: Сохранённый четырёхслойный ответ. Возвращается null, если сохранить ответ для этой версии не удалось.
+                    description: Сохранённый ответ из пяти полей. Возвращается null, если сохранить ответ для этой версии не удалось.
                     oneOf:
-                      - $ref: '#/components/schemas/StructuredAiResponse'
+                      - $ref: '#/components/schemas/NewStructuredAiResponse'
                       - type: object
                         nullable: true
                         enum: [null]
@@ -494,20 +495,21 @@ components:
       maximum: 2147483647
     StructuredAiResponse:
       type: object
+      description: Сохранённый ответ. В старых записях поле invitation может отсутствовать.
       required: [validation, mechanism_insight, therapeutic_explanation, choices]
       properties:
         validation:
           type: string
           minLength: 1
-          description: Контейнирование и признание эмоции.
+          description: Признание переживания пользователя.
         mechanism_insight:
           type: string
           minLength: 1
-          description: Осознание защитной функции прокрастинации.
+          description: Возможный защитный смысл состояния.
         therapeutic_explanation:
           type: string
           minLength: 1
-          description: Расколдовывание и объяснение терапевтического механизма.
+          description: Объяснение того, как можно по-другому взглянуть на состояние.
         choices:
           type: array
           minItems: 3
@@ -517,6 +519,15 @@ components:
           items:
             type: string
             minLength: 1
+        invitation:
+          type: string
+          minLength: 1
+          description: Приглашение выбрать удобный формат дальнейшей работы.
+    NewStructuredAiResponse:
+      allOf:
+        - $ref: '#/components/schemas/StructuredAiResponse'
+        - type: object
+          required: [invitation]
     CheckinHistoryEntry:
       type: object
       required: [id, created_at, updated_at, emotions, context_text, ai_response, ai_response_structured, selected_choice]
