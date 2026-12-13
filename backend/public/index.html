@@ -7,8 +7,8 @@
     <style>
         [hidden] { display: none !important; }
         fieldset { border: 0; min-width: 0; }
-        legend { font-weight: 600; margin-bottom: 12px; }
-        .emotion-options { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+        .emotion-options { display: grid; gap: 12px; margin-bottom: 16px; }
+        .emotion-row { display: flex; flex-wrap: wrap; gap: 10px; }
         .emotion-option { display: flex; align-items: center; gap: 8px; border: 1px solid #718096; border-radius: 12px; padding: 12px; cursor: pointer; }
         .emotion-option:has(input:checked) { background: #ebf8ff; border-color: #3182ce; }
         .emotion-option:has(input:disabled) { opacity: .55; cursor: default; }
@@ -357,21 +357,25 @@
     </div>
     <section id="state-screen" class="content-section" hidden aria-labelledby="state-title">
         <h1 id="state-title" tabindex="-1" data-i18n="state.title">Что сейчас с вами?</h1>
-        <p data-i18n="state.description">Можно выбрать от одного до четырёх состояний. Здесь нет неправильных ответов.</p>
+        <p id="state-description" data-i18n="state.description">Можно выбрать от одного до четырёх состояний.</p>
         <form id="state-form">
-            <fieldset>
-                <legend data-i18n="state.legend">Что откликается сейчас?</legend>
+            <fieldset aria-labelledby="state-title" aria-describedby="state-description">
                 <div id="emotion-options" class="emotion-options">
-                    <label class="emotion-option"><input type="checkbox" name="emotion" value="ANXIETY"><span data-i18n="states.ANXIETY">Тревога</span></label>
-                    <label class="emotion-option"><input type="checkbox" name="emotion" value="GUILT"><span data-i18n="states.GUILT">Вина</span></label>
-                    <label class="emotion-option"><input type="checkbox" name="emotion" value="SHAME"><span data-i18n="states.SHAME">Стыд</span></label>
-                    <label class="emotion-option"><input type="checkbox" name="emotion" value="FATIGUE"><span data-i18n="states.FATIGUE">Усталость / переутомление</span></label>
-                    <label class="emotion-option"><input type="checkbox" name="emotion" value="CHAOS"><span data-i18n="states.CHAOS">Мысли скачут</span></label>
-                    <label class="emotion-option"><input type="checkbox" name="emotion" value="AVERSION"><span data-i18n="states.AVERSION">Не хочется заниматься этой задачей / скука</span></label>
-                    <label class="emotion-option"><input type="checkbox" name="emotion" value="APATHY"><span data-i18n="states.APATHY">Апатия, подавленность</span></label>
-                    <label class="emotion-option"><input type="checkbox" name="emotion" value="IRRITATION"><span data-i18n="states.IRRITATION">Раздражение, протест</span></label>
-                    <label class="emotion-option"><input type="checkbox" name="emotion" value="FROZEN"><span data-i18n="states.FROZEN">Оцепенение / ступор</span></label>
-                    <label class="emotion-option"><input type="checkbox" name="emotion" value="PERFECTIONISM"><span data-i18n="states.PERFECTIONISM">Страх сделать неидеально</span></label>
+                    <div class="emotion-row">
+                        <label class="emotion-option"><input type="checkbox" name="emotion" value="ANXIETY"><span data-i18n="states.ANXIETY">Тревога</span></label>
+                        <label class="emotion-option"><input type="checkbox" name="emotion" value="GUILT"><span data-i18n="states.GUILT">Вина</span></label>
+                        <label class="emotion-option"><input type="checkbox" name="emotion" value="SHAME"><span data-i18n="states.SHAME">Стыд</span></label>
+                        <label class="emotion-option"><input type="checkbox" name="emotion" value="IRRITATION"><span data-i18n="states.IRRITATION">Раздражение</span></label>
+                    </div>
+                    <div class="emotion-row">
+                        <label class="emotion-option"><input type="checkbox" name="emotion" value="APATHY"><span data-i18n="states.APATHY">Апатия</span></label>
+                        <label class="emotion-option"><input type="checkbox" name="emotion" value="FATIGUE"><span data-i18n="states.FATIGUE">Переутомление</span></label>
+                        <label class="emotion-option"><input type="checkbox" name="emotion" value="FROZEN"><span data-i18n="states.FROZEN">Ступор</span></label>
+                    </div>
+                    <div class="emotion-row">
+                        <label class="emotion-option"><input type="checkbox" name="emotion" value="CHAOS"><span data-i18n="states.CHAOS">Мысли скачут</span></label>
+                        <label class="emotion-option"><input type="checkbox" name="emotion" value="PERFECTIONISM"><span data-i18n="states.PERFECTIONISM">Страх неидеальности</span></label>
+                    </div>
                 </div>
             </fieldset>
             <p id="selection-count" role="status" data-i18n="state.initialCounter">Выбрано: 0 из 4</p>
@@ -469,6 +473,7 @@
     <p id="request-error" class="request-error" role="alert" hidden></p>
     </main>
     <template id="locale-fallback">
+        <span data-i18n="states.AVERSION">Не хочется заниматься этой задачей / скука</span>
         <span data-i18n="support.validation">Контейнирование</span>
         <span data-i18n="support.mechanism_insight">Осознание</span>
         <span data-i18n="support.therapeutic_explanation">Расколдовывание</span>

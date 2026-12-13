@@ -82,6 +82,27 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     assert.equal(query.mock.callCount(), 0);
   });
 
+  test('форма оценки состояния отдаёт девять подписей в трёх рядах', async () => {
+    const response = await fastify.inject({ method: 'GET', url: '/' });
+    const form = response.body.match(/<form id="state-form">([\s\S]*?)<\/form>/)?.[1];
+    assert.ok(form);
+    assert.doesNotMatch(form, /<legend\b|value="AVERSION"/);
+    const rows = Array.from(form.matchAll(/<div class="emotion-row">([\s\S]*?)<\/div>/g), ([, row]) =>
+      Array.from(row.matchAll(/value="([A-Z]+)"><span data-i18n="states\.\1">([^<]+)<\/span>/g),
+        ([, code, label]) => [code, label]));
+    assert.deepEqual(rows, [
+      [['ANXIETY', 'Тревога'], ['GUILT', 'Вина'], ['SHAME', 'Стыд'], ['IRRITATION', 'Раздражение']],
+      [['APATHY', 'Апатия'], ['FATIGUE', 'Переутомление'], ['FROZEN', 'Ступор']],
+      [['CHAOS', 'Мысли скачут'], ['PERFECTIONISM', 'Страх неидеальности']],
+    ]);
+    const locale = require('../public/locales/ru.json');
+    assert.deepEqual(Object.fromEntries(rows.flat()), Object.fromEntries(
+      Object.entries(locale.states).filter(([code]) => code !== 'AVERSION'),
+    ));
+    assert.match(response.body, /data-i18n="states\.AVERSION">Не хочется заниматься этой задачей \/ скука</);
+    assert.equal(query.mock.callCount(), 0);
+  });
+
   test('журнал отдаёт навигацию и кнопки действий в нужном порядке', async () => {
     const response = await fastify.inject({ method: 'GET', url: '/' });
     const journal = response.body.match(/<section id="history-screen"[^>]*>([\s\S]*?)<\/section>/)?.[1];
@@ -145,7 +166,7 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
       id: 6,
       created_at: null,
       updated_at: null,
-      emotions: ['FATIGUE'],
+      emotions: ['AVERSION'],
       context_text: null,
       ai_response: 'Старый текстовый ответ',
       ai_response_structured: null,
@@ -368,7 +389,7 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
 
   test('повтор использует сохранённые маркеры и контекст и записывает ответ той же версии', async () => {
     process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
-    const checkin = { ai_response: null, ai_response_structured: null, context_text: 'Сохранённый контекст', emotions: ['ANXIETY'], version: '19' };
+    const checkin = { ai_response: null, ai_response_structured: null, context_text: 'Сохранённый контекст', emotions: ['AVERSION'], version: '19' };
     authenticatedQuery(sql => sql.includes('SELECT s.ai_response')
       ? { rows: [checkin] }
       : { rows: [{ ai_response_structured: answer }], rowCount: 1 });
