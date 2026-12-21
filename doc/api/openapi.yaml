@@ -480,6 +480,149 @@ paths:
                 $ref: '#/components/schemas/Error'
         '500':
           $ref: '#/components/responses/ServerError'
+  /api/prompt-compare/default:
+    get:
+      summary: Получить текст основного промпта для предзаполнения промпта B
+      security:
+        - SessionCookie: []
+      responses:
+        '200':
+          description: Текст системного промпта, загруженного бэкендом
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [prompt_b_text]
+                properties:
+                  prompt_b_text:
+                    type: string
+                    minLength: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/prompt-compare:
+    post:
+      summary: Запустить слепое сравнение ответов
+      description: >
+        Запускает два параллельных запроса с одинаковыми состояниями и
+        контекстом. Основной промпт использует JSON-режим. Экспериментальный
+        принимает JSON или обычный текст. Сервер сохраняет снимки промптов,
+        результаты и случайный порядок колонок. При сбое отдельного вызова
+        его массив пуст, а соответствующее поле ошибки содержит текст ошибки.
+        Соответствие колонок промптам раскрывается при записи вердикта.
+        Переданный session_id должен принадлежать текущему пользователю.
+      security:
+        - SessionCookie: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [emotions, prompt_b_text]
+              properties:
+                emotions:
+                  $ref: '#/components/schemas/Emotions'
+                context_text:
+                  type: string
+                  nullable: true
+                  maxLength: 4000
+                prompt_b_text:
+                  type: string
+                  minLength: 1
+                  maxLength: 16000
+                  description: Текст экспериментального промпта с хотя бы одним непробельным символом.
+                session_id:
+                  $ref: '#/components/schemas/SessionId'
+      responses:
+        '201':
+          description: Сравнение сохранено и готово к оценке
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PromptComparison'
+        '400':
+          $ref: '#/components/responses/InvalidPromptComparison'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrigin'
+        '404':
+          description: Связанный чекин отсутствует или принадлежит другому пользователю
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /api/prompt-compare/{id}/verdict:
+    patch:
+      summary: Сохранить вердикт и раскрыть порядок колонок
+      security:
+        - SessionCookie: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Идентификатор сравнения.
+          schema:
+            $ref: '#/components/schemas/SessionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [verdict]
+              properties:
+                verdict:
+                  $ref: '#/components/schemas/PromptComparisonVerdict'
+                comment:
+                  type: string
+                  nullable: true
+                  maxLength: 2000
+                  description: Необязательный комментарий. Пустой сохраняется как null.
+      responses:
+        '200':
+          description: Вердикт сохранён
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [verdict, comment, rated_at, display_order]
+                properties:
+                  verdict:
+                    $ref: '#/components/schemas/PromptComparisonVerdict'
+                  comment:
+                    type: string
+                    nullable: true
+                  rated_at:
+                    type: string
+                    format: date-time
+                  display_order:
+                    type: array
+                    minItems: 2
+                    maxItems: 2
+                    uniqueItems: true
+                    description: Промпты левой и правой колонки в порядке показа.
+                    items:
+                      type: string
+                      enum: [A, B]
+        '400':
+          $ref: '#/components/responses/InvalidPromptComparison'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/ForbiddenOrigin'
+        '404':
+          description: Сравнение отсутствует или принадлежит другому пользователю
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/ServerError'
 components:
   securitySchemes:
     SessionCookie:
@@ -589,6 +732,32 @@ components:
       items:
         type: string
         enum: [ANXIETY, GUILT, SHAME, FATIGUE, CHAOS, AVERSION, APATHY, IRRITATION, FROZEN, PERFECTIONISM]
+    PromptComparison:
+      type: object
+      required: [id, left_paragraphs, right_paragraphs, left_error, right_error]
+      properties:
+        id:
+          type: integer
+          minimum: 1
+        left_paragraphs:
+          $ref: '#/components/schemas/PromptComparisonParagraphs'
+        right_paragraphs:
+          $ref: '#/components/schemas/PromptComparisonParagraphs'
+        left_error:
+          type: string
+          nullable: true
+        right_error:
+          type: string
+          nullable: true
+    PromptComparisonParagraphs:
+      type: array
+      items:
+        type: string
+        minLength: 1
+    PromptComparisonVerdict:
+      type: string
+      enum: [LEFT, RIGHT, TIE, BOTH_BAD]
+      description: Лучше левая колонка, лучше правая, одинаково или оба ответа не подошли.
     Error:
       type: object
       required: [message]
@@ -596,6 +765,12 @@ components:
         message:
           type: string
   responses:
+    InvalidPromptComparison:
+      description: Некорректный идентификатор или данные сравнения
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     InvalidSessionDeletion:
       description: Недопустимый идентификатор или список идентификаторов
       content:

@@ -126,7 +126,8 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
 
   test('русский словарь содержит все ключи разметки и названия состояний', async () => {
     const publicDir = join(__dirname, '..', 'public');
-    const html = readFileSync(join(publicDir, 'index.html'), 'utf8');
+    const html = ['index.html', 'prompt-compare.html']
+      .map(file => readFileSync(join(publicDir, file), 'utf8')).join('\n');
     const locale = JSON.parse(readFileSync(join(publicDir, 'locales', 'ru.json'), 'utf8'));
     const attributes = /\b(data-i18n(?:-placeholder|-aria-label|-alt)?)\s*=\s*(["'])([^"']+)\2/g;
     const checkedAttributes = new Set();
@@ -149,6 +150,171 @@ describe('HTTP-маршруты Aikiduck без PostgreSQL', { concurrency: fals
     assert.match(response.headers['content-type'], /^application\/json\b/);
     assert.deepEqual(response.json(), locale);
     assert.equal(query.mock.callCount(), 0);
+  });
+
+  test('страница сравнения доступна напрямую, текст промпта выдаётся после входа', async () => {
+    const page = await fastify.inject('/prompt-compare.html');
+    assert.equal(page.statusCode, 200);
+    assert.match(page.body, /prompt-compare\.js/);
+    assert.doesNotMatch((await fastify.inject('/')).body, /prompt-compare/);
+    assert.equal((await fastify.inject('/api/prompt-compare/default')).statusCode, 401);
+
+    authenticatedQuery(() => assert.fail('Лишний запрос к базе'));
+    const result = await fastify.inject({ url: '/api/prompt-compare/default', headers });
+    assert.equal(result.statusCode, 200);
+    assert.equal(result.headers['cache-control'], 'no-store');
+    assert.deepEqual(result.json(), { prompt_b_text: readFileSync(promptPath, 'utf8').trim() });
+  });
+
+  test('запуск сравнения и вердикт требуют входа, своего origin и корректных данных', async () => {
+    const comparison = {
+      method: 'POST', url: '/api/prompt-compare', payload: { emotions: ['FROZEN'], prompt_b_text: 'Новый промпт' },
+    };
+    const verdict = { method: 'PATCH', url: '/api/prompt-compare/7/verdict', payload: { verdict: 'TIE' } };
+    for (const request of [comparison, verdict]) {
+      assert.equal((await fastify.inject(request)).statusCode, 401);
+      assert.equal((await fastify.inject({ ...request, headers: { ...headers, origin: 'https://other.test' } })).statusCode, 403);
+    }
+
+    for (const invalid of [
+      { emotions: [] }, { emotions: ['FROZEN', 'FROZEN'] }, { emotions: ['UNKNOWN'] },
+      { emotions: ['ANXIETY', 'GUILT', 'SHAME', 'FATIGUE', 'CHAOS'] },
+      { prompt_b_text: '  ' }, { prompt_b_text: 1 }, { prompt_b_text: 'а'.repeat(16001) },
+      { prompt_b_text: 'текст\0' }, { context_text: false }, { context_text: 'а'.repeat(4001) },
+      { session_id: '7' }, { session_id: 0 },
+    ]) {
+      const response = await fastify.inject({ ...comparison, headers, payload: { ...comparison.payload, ...invalid } });
+      assert.equal(response.statusCode, 400, JSON.stringify(invalid).slice(0, 100));
+    }
+    for (const invalid of [{ verdict: 'A' }, { comment: false }, { comment: 'а'.repeat(2001) }]) {
+      const response = await fastify.inject({ ...verdict, headers, payload: { ...verdict.payload, ...invalid } });
+      assert.equal(response.statusCode, 400);
+    }
+    assert.equal((await fastify.inject({ ...verdict, headers, url: '/api/prompt-compare/0/verdict' })).statusCode, 400);
+    assert.equal(query.mock.callCount(), 0);
+  });
+
+  test('сравнение вызывает DeepSeek параллельно, разбирает оба формата и скрывает порядок колонок', async () => {
+    process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
+    const promptA = readFileSync(promptPath, 'utf8').trim();
+    const promptB = '  Экспериментальный промпт\n';
+    const checkin = { emotions: ['ANXIETY', 'FROZEN'], context_text: 'Контекст сравнения' };
+    const experimental = {
+      extra: 'Другой абзац',
+      invitation: 'Можно продолжить',
+      choices: ['Шаг', '', 42, 'Пауза'],
+      mechanism_insight: 'Понимание',
+      validation: '  Поддержка  ',
+      ignored: { text: 'Вложенное значение' },
+    };
+    const expectedA = Object.values(answer).flat();
+    const expectedB = ['Поддержка', 'Понимание', 'Шаг', 'Пауза', 'Можно продолжить', 'Другой абзац'];
+    const requests = [];
+    const provider = mock.method(globalThis, 'fetch', async (url, options) => {
+      requests.push(JSON.parse(options.body));
+      // Оба вызова должны начаться до обработки первого ответа.
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(requests.length, 2);
+      assert.equal(url, 'https://api.deepseek.com/chat/completions');
+      const body = JSON.parse(options.body);
+      assert.equal(body.model, 'deepseek-flash');
+      assert.deepEqual(body.thinking, { type: 'disabled' });
+      assert.ok(options.signal instanceof AbortSignal);
+      assert.deepEqual(JSON.parse(body.messages[1].content), checkin);
+      if (body.messages[0].content === promptA) {
+        assert.deepEqual(body.response_format, { type: 'json_object' });
+        return Response.json({ choices: [{ message: { content: JSON.stringify(answer) } }] });
+      }
+      assert.equal(body.messages[0].content, promptB);
+      assert.equal(Object.hasOwn(body, 'response_format'), false);
+      return Response.json({ choices: [{ message: { content: JSON.stringify(experimental) } }] });
+    });
+
+    authenticatedQuery((sql, params) => {
+      if (sql.startsWith('SELECT id FROM sessions')) {
+        assert.deepEqual(params, [7, user.id]);
+        return { rows: [{ id: 7 }] };
+      }
+      assert.match(sql, /INSERT INTO prompt_comparisons/);
+      return { rows: [{ id: 11 }] };
+    });
+    const response = await fastify.inject({
+      method: 'POST', url: '/api/prompt-compare', headers,
+      payload: { ...checkin, prompt_b_text: promptB, session_id: 7 },
+    });
+    assert.equal(response.statusCode, 201);
+    assert.equal(provider.mock.callCount(), 2);
+    const [sql, params] = query.mock.calls[2].arguments;
+    assert.match(sql, /SELECT id FROM sessions WHERE id = \$2 AND user_id = \$1 FOR KEY SHARE/);
+    const order = params[6];
+    assert.deepEqual(order.slice().sort(), ['A', 'B']);
+    assert.deepEqual(params, [user.id, 7, promptA, promptB, JSON.stringify(expectedA), JSON.stringify(expectedB), order, null, null]);
+    const byPrompt = { A: expectedA, B: expectedB };
+    assert.deepEqual(response.json(), {
+      id: 11, left_paragraphs: byPrompt[order[0]], right_paragraphs: byPrompt[order[1]],
+      left_error: null, right_error: null,
+    });
+  });
+
+  test('при таймауте A сохраняется ошибка, а обычный ответ B сохраняется абзацами', async () => {
+    process.env.DEEPSEEK_API_KEY = 'mock-deepseek-key';
+    const expected = ['Первый абзац.', 'Второй абзац.', 'Третий.'];
+    mock.method(globalThis, 'fetch', async (_, options) => {
+      if (JSON.parse(options.body).response_format) throw new DOMException('Timeout', 'TimeoutError');
+      return Response.json({ choices: [{ message: { content: 'Первый абзац.\r\n\r\n Второй абзац.\nТретий.' } }] });
+    });
+    authenticatedQuery(() => ({ rows: [{ id: 12 }] }));
+    const response = await fastify.inject({
+      method: 'POST', url: '/api/prompt-compare', headers,
+      payload: { emotions: ['FROZEN'], prompt_b_text: 'Обычный текст' },
+    });
+    assert.equal(response.statusCode, 201);
+    const [, params] = query.mock.calls[1].arguments;
+    assert.equal(params[1], null);
+    assert.deepEqual(params.slice(4, 6).map(JSON.parse), [[], expected]);
+    assert.match(params[7], /не успел/);
+    assert.equal(params[8], null);
+    const { left_paragraphs, right_paragraphs, left_error, right_error } = response.json();
+    const leftIsA = params[6][0] === 'A';
+    assert.deepEqual([left_paragraphs, right_paragraphs], leftIsA ? [[], expected] : [expected, []]);
+    assert.deepEqual([left_error, right_error], leftIsA ? [params[7], null] : [null, params[7]]);
+  });
+
+  test('чужой или отсутствующий связанный чекин отклоняется до вызовов DeepSeek', async () => {
+    const provider = mock.method(globalThis, 'fetch', async () => assert.fail('Лишний вызов DeepSeek'));
+    authenticatedQuery((sql, params) => {
+      assert.match(sql, /SELECT id FROM sessions WHERE id = \$1 AND user_id = \$2/);
+      assert.deepEqual(params, [9, user.id]);
+      return { rows: [] };
+    });
+    const response = await fastify.inject({
+      method: 'POST', url: '/api/prompt-compare', headers,
+      payload: { emotions: ['FROZEN'], prompt_b_text: 'Промпт B', session_id: 9 },
+    });
+    assert.equal(response.statusCode, 404);
+    assert.equal(provider.mock.callCount(), 0);
+  });
+
+  test('вердикт раскрывает порядок только после записи сравнения владельцем', async () => {
+    const stored = { verdict: 'RIGHT', comment: 'Предпочитаю второй', rated_at: '2026-12-19T12:00:00Z', display_order: ['B', 'A'] };
+    authenticatedQuery((sql, params) => {
+      assert.match(sql, /UPDATE prompt_comparisons/);
+      assert.match(sql, /rated_at = CURRENT_TIMESTAMP/);
+      assert.match(sql, /WHERE id = \$1 AND user_id = \$2/);
+      assert.match(sql, /RETURNING verdict, comment, rated_at, display_order/);
+      const [id] = params;
+      assert.deepEqual(params, [id, user.id, 'RIGHT', stored.comment]);
+      return { rows: id === 7 ? [stored] : [] };
+    });
+    for (const id of [7, 8]) {
+      const response = await fastify.inject({
+        method: 'PATCH', url: `/api/prompt-compare/${id}/verdict`, headers,
+        payload: { verdict: 'RIGHT', comment: ' Предпочитаю второй ' },
+      });
+      assert.equal(response.statusCode, id === 7 ? 200 : 404);
+      if (id === 7) assert.deepEqual(response.json(), stored);
+      else assert.equal(Object.hasOwn(response.json(), 'display_order'), false);
+    }
   });
 
   test('GET /api/sessions возвращает первую страницу истории только авторизованного пользователя', async () => {

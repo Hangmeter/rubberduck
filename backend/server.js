@@ -18,7 +18,7 @@ const fastify = require('fastify')({
   },
   ajv: { customOptions: { coerceTypes: true } },
 });
-const { createHash, createHmac, randomBytes, timingSafeEqual } = require('node:crypto');
+const { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } = require('node:crypto');
 const { Pool } = require('pg');
 
 // Один пул переиспользуется всеми запросами и закрывается вместе с сервером.
@@ -201,11 +201,58 @@ const emotions = [
   'ANXIETY', 'GUILT', 'SHAME', 'FATIGUE', 'CHAOS',
   'AVERSION', 'APATHY', 'IRRITATION', 'FROZEN', 'PERFECTIONISM',
 ];
+const emotionsSchema = {
+  type: 'array', minItems: 1, maxItems: 4, uniqueItems: true,
+  items: { type: 'string', enum: emotions },
+};
+const contextSchema = { type: ['string', 'null'], maxLength: 4000, pattern: '^[^\\u0000]*$' };
 const sessionIdSchema = { type: 'integer', minimum: 1, maximum: 2147483647 };
 const sessionParamsSchema = { type: 'object', required: ['id'], properties: { id: sessionIdSchema } };
 
-const { support: { fallback: fallbackSupport } } = require('./public/locales/ru.json');
+const { support: { fallback: fallbackSupport }, promptCompare } = require('./public/locales/ru.json');
 const activeSupportRetries = new Set();
+
+async function requestDeepSeek(key, prompt, checkin, jsonMode) {
+  const response = await fetch('https://api.deepseek.com/chat/completions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: 'deepseek-flash',
+      thinking: { type: 'disabled' },
+      max_tokens: 1200,
+      ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+      messages: [
+        { role: 'system', content: prompt },
+        { role: 'user', content: JSON.stringify(checkin) },
+      ],
+    }),
+    redirect: 'error',
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!response.ok) return null;
+  const choice = (await response.json()).choices?.[0];
+  const content = choice?.message?.content;
+  return choice?.finish_reason !== 'length' && isSupportText(content) ? content : null;
+}
+
+function parseSupport(content) {
+  const answer = JSON.parse(content);
+  if (!answer || typeof answer !== 'object' || Array.isArray(answer)) return null;
+  const { validation, mechanism_insight, therapeutic_explanation, choices, invitation } = answer;
+  if (!Array.isArray(choices) || choices.length !== 3 ||
+      ![validation, mechanism_insight, therapeutic_explanation, invitation, ...choices].every(isSupportText)) {
+    return null;
+  }
+  const options = choices.map(option => option.trim());
+  if (new Set(options).size !== 3) return null;
+  return {
+    validation: validation.trim(),
+    mechanism_insight: mechanism_insight.trim(),
+    therapeutic_explanation: therapeutic_explanation.trim(),
+    choices: options,
+    invitation: invitation.trim(),
+  };
+}
 
 async function generateSupport(emotions, context, log) {
   const key = process.env.DEEPSEEK_API_KEY?.trim();
@@ -214,55 +261,153 @@ async function generateSupport(emotions, context, log) {
   // Передаём только маркеры и текст из текущей формы, без данных аккаунта.
   const checkin = context ? { emotions, context_text: context } : { emotions };
   try {
-    const response = await fetch('https://api.deepseek.com/chat/completions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: 'deepseek-flash',
-        thinking: { type: 'disabled' },
-        max_tokens: 1200,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: supportPrompt },
-          { role: 'user', content: JSON.stringify(checkin) },
-        ],
-      }),
-      redirect: 'error',
-      signal: AbortSignal.timeout(25000),
-    });
-    if (response.ok) {
-      const choice = (await response.json()).choices?.[0];
-      const content = choice?.message?.content;
-      if (choice?.finish_reason !== 'length' && typeof content === 'string') {
-        const answer = JSON.parse(content);
-        if (answer && typeof answer === 'object' && !Array.isArray(answer)) {
-          const { validation, mechanism_insight, therapeutic_explanation, choices, invitation } = answer;
-          if (Array.isArray(choices) && choices.length === 3 &&
-              [validation, mechanism_insight, therapeutic_explanation, invitation, ...choices].every(isSupportText)) {
-            const options = choices.map(option => option.trim());
-            if (new Set(options).size === 3) {
-              return {
-                validation: validation.trim(),
-                mechanism_insight: mechanism_insight.trim(),
-                therapeutic_explanation: therapeutic_explanation.trim(),
-                choices: options,
-                invitation: invitation.trim(),
-              };
-            }
-          }
-        }
-      }
-    }
-    log.warn({ status: response.status }, 'DeepSeek не вернул полный ответ');
+    const answer = parseSupport(await requestDeepSeek(key, supportPrompt, checkin, true));
+    if (answer) return answer;
+    log.warn('DeepSeek не вернул полный ответ');
   } catch {
     log.warn('Не удалось получить ответ от DeepSeek');
   }
   return null;
 }
 
-function isSupportText(value) {
-  return typeof value === 'string' && value.trim() && !/[\0\uD800-\uDFFF]/u.test(value);
+function isPgText(value) {
+  return typeof value === 'string' && !/[\0\uD800-\uDFFF]/u.test(value);
 }
+
+function isSupportText(value) {
+  return isPgText(value) && value.trim().length > 0;
+}
+
+function parseExperimentalParagraphs(content) {
+  let answer;
+  try {
+    answer = JSON.parse(content);
+  } catch {
+    // Произвольный текст является допустимым ответом экспериментального промпта.
+  }
+  if (!answer || typeof answer !== 'object' || Array.isArray(answer)) {
+    return content.split(/\r\n?|\n/).filter(isSupportText).map(text => text.trim());
+  }
+
+  const { validation, mechanism_insight, therapeutic_explanation, choices, invitation, ...other } = answer;
+  return [validation, mechanism_insight, therapeutic_explanation,
+    ...(Array.isArray(choices) ? choices : []), invitation, ...Object.values(other)]
+    .filter(isSupportText).map(text => text.trim());
+}
+
+async function compareResponse(key, prompt, checkin, jsonMode) {
+  if (!key) throw new Error(promptCompare.providerUnavailable);
+  const content = await requestDeepSeek(key, prompt, checkin, jsonMode);
+  if (!content) throw new Error(promptCompare.providerError);
+  const answer = jsonMode ? parseSupport(content) : null;
+  const paragraphs = jsonMode
+    ? Object.values(answer ?? {}).flat()
+    : parseExperimentalParagraphs(content);
+  if (!paragraphs.length) throw new Error(promptCompare.providerError);
+  return paragraphs;
+}
+
+fastify.get('/api/prompt-compare/default', { preHandler: requireUser }, async () => ({
+  prompt_b_text: supportPrompt,
+}));
+
+fastify.post('/api/prompt-compare', {
+  async preValidation(request, reply) {
+    const { prompt_b_text, context_text, session_id } = request.body ?? {};
+    if (!isSupportText(prompt_b_text) || (context_text != null && !isPgText(context_text)) ||
+        (session_id !== undefined && !Number.isInteger(session_id))) {
+      return reply.code(400).send({ message: 'Проверьте промпт, контекст и идентификатор чекина.' });
+    }
+  },
+  preHandler: requireUser,
+  schema: {
+    body: {
+      type: 'object',
+      required: ['emotions', 'prompt_b_text'],
+      properties: {
+        emotions: emotionsSchema,
+        context_text: contextSchema,
+        prompt_b_text: { type: 'string', minLength: 1, maxLength: 16000 },
+        session_id: sessionIdSchema,
+      },
+    },
+  },
+}, async (request, reply) => {
+  const { emotions, context_text, prompt_b_text, session_id = null } = request.body;
+  const userId = request.user.id;
+  if (session_id !== null) {
+    const { rows } = await pool.query('SELECT id FROM sessions WHERE id = $1 AND user_id = $2', [session_id, userId]);
+    if (!rows.length) return reply.code(404).send({ message: 'Сессия не найдена' });
+  }
+  const checkin = context_text?.trim() ? { emotions, context_text } : { emotions };
+  const key = process.env.DEEPSEEK_API_KEY?.trim();
+  // Сохраняем результат каждой колонки независимо от сбоя другой.
+  const outcomes = await Promise.allSettled([
+    compareResponse(key, supportPrompt, checkin, true),
+    compareResponse(key, prompt_b_text, checkin, false),
+  ]);
+  const results = outcomes.map(outcome => {
+    if (outcome.status === 'fulfilled') return { paragraphs: outcome.value, error: null };
+    const error = !key ? promptCompare.providerUnavailable
+      : outcome.reason?.name === 'TimeoutError' ? promptCompare.providerTimeout : promptCompare.providerError;
+    return { paragraphs: [], error };
+  });
+
+  const [a, b] = results;
+  const swapped = randomInt(2) === 1;
+  const displayOrder = swapped ? ['B', 'A'] : ['A', 'B'];
+  // Если связанный чекин удалён во время генерации, сохраняем сравнение без ссылки.
+  const { rows: [{ id }] } = await pool.query(`
+    INSERT INTO prompt_comparisons (
+      user_id, session_id, prompt_a_text, prompt_b_text, response_a_paragraphs,
+      response_b_paragraphs, display_order, error_a, error_b
+    )
+    VALUES (
+      $1, (SELECT id FROM sessions WHERE id = $2 AND user_id = $1 FOR KEY SHARE),
+      $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9
+    )
+    RETURNING id
+  `, [userId, session_id, supportPrompt, prompt_b_text, JSON.stringify(a.paragraphs),
+    JSON.stringify(b.paragraphs), displayOrder, a.error, b.error]);
+
+  const [left, right] = swapped ? [b, a] : [a, b];
+  return reply.code(201).send({
+    id, left_paragraphs: left.paragraphs, right_paragraphs: right.paragraphs,
+    left_error: left.error, right_error: right.error,
+  });
+});
+
+fastify.patch('/api/prompt-compare/:id/verdict', {
+  async preValidation(request, reply) {
+    const comment = request.body?.comment;
+    if (comment != null && !isPgText(comment)) {
+      return reply.code(400).send({ message: 'Комментарий должен быть текстом.' });
+    }
+  },
+  preHandler: requireUser,
+  schema: {
+    params: sessionParamsSchema,
+    body: {
+      type: 'object',
+      required: ['verdict'],
+      properties: {
+        verdict: { type: 'string', enum: ['LEFT', 'RIGHT', 'TIE', 'BOTH_BAD'] },
+        comment: { type: ['string', 'null'], maxLength: 2000 },
+      },
+    },
+  },
+}, async (request, reply) => {
+  const { verdict, comment } = request.body;
+  // Раскрываем порядок только после записи вердикта владельцем сравнения.
+  const { rows: [saved] } = await pool.query(`
+    UPDATE prompt_comparisons
+    SET verdict = $3, comment = $4, rated_at = CURRENT_TIMESTAMP
+    WHERE id = $1 AND user_id = $2
+    RETURNING verdict, comment, rated_at, display_order
+  `, [request.params.id, request.user.id, verdict, comment?.trim() || null]);
+  if (!saved) return reply.code(404).send({ message: 'Сравнение не найдено.' });
+  return saved;
+});
 
 async function saveSupport(id, userId, answer, version) {
   // Ответ можно записать только в ту версию чекина, для которой он был запрошен.
@@ -441,12 +586,9 @@ fastify.post('/api/sessions/:id/state', {
       type: 'object',
       required: ['emotions'],
       properties: {
-        emotions: {
-          type: 'array', minItems: 1, maxItems: 4, uniqueItems: true,
-          items: { type: 'string', enum: emotions },
-        },
+        emotions: emotionsSchema,
         user_text: { type: 'string', maxLength: 1000, default: '' },
-        context_text: { type: ['string', 'null'], maxLength: 4000, pattern: '^[^\\u0000]*$' },
+        context_text: contextSchema,
       },
     },
   },
