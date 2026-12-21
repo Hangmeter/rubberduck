@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title data-i18n="promptCompare.title">Сравнение промптов</title>
+    <style>
+        [hidden] { display: none !important; }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: #f8f9fa; color: #2d3748; font: 1rem/1.6 system-ui, sans-serif; }
+        main { width: min(100% - 2rem, 68rem); margin: 2rem auto; }
+        h1, h2, p, fieldset { margin: 0; }
+        a { color: #2b6cb0; }
+        h1 { margin-block: .5rem 1rem; line-height: 1.25; }
+        fieldset { border: 0; padding: 0; min-width: 0; }
+        .stack { display: grid; gap: .75rem; }
+        .section { margin-block-start: 1.5rem; }
+        legend { font-weight: 600; padding: 0; margin-block-end: .5rem; }
+        label { font-weight: 600; }
+        textarea { display: block; width: 100%; min-height: 5rem; resize: vertical; border: 1px solid #718096; border-radius: .6rem; padding: .7rem; background: #fff; color: inherit; font: inherit; }
+        #prompt-b { min-height: 12rem; }
+        .options { display: flex; flex-wrap: wrap; gap: .5rem; }
+        .option { display: inline-flex; align-items: center; gap: .45rem; font-weight: 500; border: 1px solid #718096; border-radius: .6rem; background: #fff; padding: .45rem .7rem; cursor: pointer; }
+        .option:has(input:checked) { border-color: #2b6cb0; background: #ebf8ff; }
+        .option:has(input:disabled), button:disabled { opacity: .6; cursor: default; }
+        .option:focus-within, :focus-visible { outline: 2px solid #2b6cb0; outline-offset: 2px; }
+        button { justify-self: start; border: 1px solid #2b6cb0; border-radius: .6rem; background: #2b6cb0; color: #fff; padding: .5rem 1rem; font: inherit; cursor: pointer; }
+        .responses { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+        .response { min-width: 0; background: #fff; border: 1px solid #cbd5e0; border-radius: .75rem; padding: 1rem; }
+        .response h2 { margin-block-end: .75rem; font-size: 1.15rem; }
+        .paragraphs { white-space: pre-wrap; overflow-wrap: anywhere; }
+        #run-status:empty, #rate-status:empty { position: absolute; }
+        @media (max-width: 42rem) {
+            main { margin-block: 1rem; }
+            .responses { grid-template-columns: 1fr; }
+        }
+    </style>
+    <script src="/prompt-compare.js" defer></script>
+</head>
+<body>
+<main>
+    <a href="/" data-i18n="promptCompare.home">На главный экран</a>
+    <h1 data-i18n="promptCompare.title">Сравнение промптов</h1>
+    <p id="login-needed" role="status" hidden data-i18n="promptCompare.loginNeeded">Чтобы сравнить промпты, войдите через Google на главной странице.</p>
+    <form id="run-form" class="section">
+        <fieldset id="run-fields" class="stack" disabled>
+            <label for="prompt-b" data-i18n="promptCompare.promptB">Экспериментальный промпт B</label>
+            <textarea id="prompt-b" maxlength="16000" required></textarea>
+            <fieldset id="comparison-emotions" class="stack" aria-describedby="emotion-count">
+                <legend data-i18n="promptCompare.emotions">Выберите от одного до четырёх состояний</legend>
+                <div class="options">
+                    <label class="option"><input type="checkbox" value="ANXIETY"><span data-i18n="states.ANXIETY">Тревога</span></label>
+                    <label class="option"><input type="checkbox" value="GUILT"><span data-i18n="states.GUILT">Вина</span></label>
+                    <label class="option"><input type="checkbox" value="SHAME"><span data-i18n="states.SHAME">Стыд</span></label>
+                    <label class="option"><input type="checkbox" value="IRRITATION"><span data-i18n="states.IRRITATION">Раздражение</span></label>
+                </div>
+                <div class="options">
+                    <label class="option"><input type="checkbox" value="APATHY"><span data-i18n="states.APATHY">Апатия</span></label>
+                    <label class="option"><input type="checkbox" value="FATIGUE"><span data-i18n="states.FATIGUE">Переутомление</span></label>
+                    <label class="option"><input type="checkbox" value="FROZEN"><span data-i18n="states.FROZEN">Ступор</span></label>
+                </div>
+                <div class="options">
+                    <label class="option"><input type="checkbox" value="CHAOS"><span data-i18n="states.CHAOS">Мысли скачут</span></label>
+                    <label class="option"><input type="checkbox" value="PERFECTIONISM"><span data-i18n="states.PERFECTIONISM">Страх неидеальности</span></label>
+                </div>
+            </fieldset>
+            <p id="emotion-count" role="status"></p>
+            <label for="compare-context" data-i18n="promptCompare.context">Контекст для обоих промптов (необязательно)</label>
+            <textarea id="compare-context" maxlength="4000"></textarea>
+            <button id="run-button" type="submit" data-i18n="promptCompare.run" disabled>Сравнить ответы</button>
+        </fieldset>
+        <p id="run-status" role="status"></p>
+    </form>
+    <section id="comparison-result" class="section" hidden>
+        <div class="responses">
+            <article class="response" aria-labelledby="left-title">
+                <h2 id="left-title" tabindex="-1" data-i18n="promptCompare.left">Вариант 1</h2>
+                <div id="left-answer" class="paragraphs stack"></div>
+            </article>
+            <article class="response" aria-labelledby="right-title">
+                <h2 id="right-title" data-i18n="promptCompare.right">Вариант 2</h2>
+                <div id="right-answer" class="paragraphs stack"></div>
+            </article>
+        </div>
+        <form id="rate-form" class="section">
+            <fieldset id="rate-fields" class="stack">
+                <fieldset>
+                    <legend data-i18n="promptCompare.verdict">Какой ответ вам подошёл?</legend>
+                    <div class="options">
+                        <label class="option"><input type="radio" name="verdict" value="LEFT" required><span data-i18n="promptCompare.betterLeft">Лучше 1</span></label>
+                        <label class="option"><input type="radio" name="verdict" value="RIGHT"><span data-i18n="promptCompare.betterRight">Лучше 2</span></label>
+                        <label class="option"><input type="radio" name="verdict" value="TIE"><span data-i18n="promptCompare.tie">Одинаково</span></label>
+                        <label class="option"><input type="radio" name="verdict" value="BOTH_BAD"><span data-i18n="promptCompare.bothBad">Оба мимо</span></label>
+                    </div>
+                </fieldset>
+                <label for="compare-comment" data-i18n="promptCompare.comment">Комментарий (необязательно)</label>
+                <textarea id="compare-comment" maxlength="2000"></textarea>
+                <button id="rate-button" type="submit" data-i18n="promptCompare.save" disabled>Сохранить вердикт</button>
+            </fieldset>
+            <p id="rate-status" role="status" tabindex="-1"></p>
+        </form>
+    </section>
+</main>
+<template id="compare-fallback">
+    <span data-i18n="promptCompare.counter">Выбрано: {count} из 4</span>
+    <span data-i18n="promptCompare.loading">Загружаем текст промпта…</span>
+    <span data-i18n="promptCompare.defaultError">Готовый текст пока недоступен. Можно ввести свой промпт.</span>
+    <span data-i18n="promptCompare.running">Готовим оба ответа…</span>
+    <span data-i18n="promptCompare.runError">Не получилось сохранить сравнение. Можно попробовать ещё раз.</span>
+    <span data-i18n="promptCompare.saving">Сохраняем вердикт…</span>
+    <span data-i18n="promptCompare.rateError">Не получилось сохранить вердикт. Можно попробовать ещё раз.</span>
+    <span data-i18n="promptCompare.reveal">Вердикт сохранён. Вариант 1 — {left}. Вариант 2 — {right}.</span>
+    <span data-i18n="promptCompare.promptAName">основной промпт A</span>
+    <span data-i18n="promptCompare.promptBName">экспериментальный промпт B</span>
+</template>
+</body>
+</html>

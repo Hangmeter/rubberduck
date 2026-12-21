@@ -44,6 +44,26 @@ CREATE TABLE sessions (
 
 CREATE INDEX idx_sessions_user ON sessions(user_id);
 
+-- Слепые сравнения ответов для двух системных промптов.
+CREATE TABLE prompt_comparisons (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session_id INTEGER NULL REFERENCES sessions(id) ON DELETE SET NULL,
+    prompt_a_text TEXT NOT NULL,
+    prompt_b_text TEXT NOT NULL,
+    response_a_paragraphs JSONB NOT NULL,
+    response_b_paragraphs JSONB NOT NULL,
+    display_order TEXT[] NOT NULL CHECK (display_order IN (ARRAY['A', 'B'], ARRAY['B', 'A'])),
+    error_a TEXT NULL,
+    error_b TEXT NULL,
+    verdict TEXT NULL CHECK (verdict IS NULL OR verdict IN ('LEFT', 'RIGHT', 'TIE', 'BOTH_BAD')),
+    comment TEXT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    rated_at TIMESTAMP WITH TIME ZONE NULL
+);
+
+CREATE INDEX idx_prompt_comparisons_user ON prompt_comparisons(user_id);
+
 -- 3. Шаг 1: Фиксация состояния (Связь 1-к-1 с сессией)
 CREATE TABLE session_states (
     session_id INTEGER PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
